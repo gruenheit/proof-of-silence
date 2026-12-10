@@ -16,6 +16,13 @@ A test bench for Claude Code `PreToolUse` hooks that are meant to keep secrets o
 
 No AI model runs are needed: the bench is deterministic, fast and free to repeat.
 
+## Testing the bench itself
+
+```
+python3 -m unittest discover -s tests -v   # 25 tests: leak detection, every hook answer, sandbox, reports
+python3 tests/mutation_check.py            # plants 9 realistic bugs in a copy; every one must be caught
+```
+
 ## Limits
 
 - It only sees what a hook can see. Secrets that reach the transcript without a tool call (for example `@`-mentioned files or file-change notifications) are out of scope.
