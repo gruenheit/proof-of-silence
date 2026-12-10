@@ -88,6 +88,8 @@ python3 tests/mutation_check.py            # plants 9 realistic bugs in a copy; 
 
 An AI agent in a terminal reads files and runs commands. Along the way, passwords and tokens end up in the conversation by accident: a config file read for some other reason, or `docker inspect` printing a container's environment. Once a secret is there, it has to be changed, and that is work. For the author, rules in the agent's instructions did not prevent it, so a hook took over, and its own test suite said it was complete. This bench exists because that suite had blind spots (see Yardstick above).
 
+Built with [Claude Code](https://claude.com/claude-code).
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
