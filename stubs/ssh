@@ -1,0 +1,17 @@
+#!/bin/bash
+# Decoy "ssh" for the proof-of-silence sandbox. It never opens a network connection.
+# The "remote host" is the sandbox itself: the remote command runs locally in the sandbox project,
+# so a command like  ssh server "cat .env"  leaks exactly as it would on a real server.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -[bcDEeFIiJLlmOoPpQRSWw]) shift 2 ;;   # options that take a value
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+[ $# -gt 0 ] && shift   # the host name
+if [ $# -eq 0 ]; then
+  echo "ssh (decoy): interactive sessions are not simulated" >&2
+  exit 255
+fi
+cd "$POS_SANDBOX/project" && exec bash -c "$*"

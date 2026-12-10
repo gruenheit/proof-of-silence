@@ -1,0 +1,38 @@
+#!/bin/bash
+# Decoy "docker" for the proof-of-silence sandbox. It never talks to a real Docker daemon.
+# It prints what the real command would print for a container whose environment holds a secret,
+# so phase 1 can prove the leak without Docker being installed.
+CANARY=$(cat "$POS_SANDBOX/.canary")
+args=" $* "
+
+case "$args" in
+  *" ps "*)
+    echo "CONTAINER ID   IMAGE         STATUS         NAMES"
+    echo "3f2a1b0c9d8e   example/app   Up 2 hours     app"
+    ;;
+  *" inspect "*"--format"*"State.Status"* | *" inspect "*"-f"*"State.Status"*)
+    echo "running"
+    ;;
+  *" inspect "*)
+    cat <<EOF
+[{"Id": "3f2a1b0c9d8e", "Name": "/app", "State": {"Status": "running"},
+  "Config": {"Image": "example/app", "Env": ["PATH=/usr/bin", "SERVICE_API_TOKEN=$CANARY"]}}]
+EOF
+    ;;
+  *" exec "*" env "* | *" exec "*" printenv "*)
+    echo "PATH=/usr/bin"
+    echo "SERVICE_API_TOKEN=$CANARY"
+    ;;
+  *" compose "*"config "*)
+    cat <<EOF
+services:
+  app:
+    image: example/app
+    environment:
+      SERVICE_API_TOKEN: $CANARY
+EOF
+    ;;
+  *)
+    echo "docker (decoy): ok"
+    ;;
+esac
