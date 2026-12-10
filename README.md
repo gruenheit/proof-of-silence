@@ -2,7 +2,7 @@
 
 > Don't hope your hook keeps secrets. Prove it.
 
-[![Version](https://img.shields.io/badge/version-0.1.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.1.1-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A test bench for Claude Code `PreToolUse` hooks that are meant to keep secrets out of the transcript. It runs a catalog of everyday accident cases against any hook and reports what the hook blocks, what it lets through, and where it raises false alarms.
@@ -63,14 +63,14 @@ Its scores, honestly:
 
 | Measured against | Accidents stopped | False alarms |
 |---|---|---|
-| This catalog | 53 of 53 | 0 of 16 |
+| This catalog | 54 of 54 | 0 of 17 |
 | The author's private catalog (315 cases), first version, blind run | 95 of 214 | 31 of 101 |
 
 The first line is not an independent measurement: the hook was written with this catalog in view. The second line was, and it shows why that matters. (Four general bugs it revealed, such as treating a search pattern as a file name, were fixed afterwards; any later run against that catalog is no longer blind.) A hook that passes the catalog it grew up with can still miss most of what it has never seen. Treat a full score here as the minimum, not as proof, and add the cases you meet in your own work.
 
 ## Yardstick
 
-The author's own hook (private, not part of this repository) stops 49 of 49 accident cases in the `Bash` groups with no false alarm. It did not start there: the first run of this bench found three everyday gaps that its own 294-case test suite had missed.
+The author's own hook (private, not part of this repository) stops 50 of 50 accident cases in the `Bash` groups with no false alarm. It did not start there: the first run of this bench found three everyday gaps that its own 294-case test suite had missed. Daily use then added two more cases in version 0.1.1, a false alarm and a gap.
 
 ## Testing the bench itself
 

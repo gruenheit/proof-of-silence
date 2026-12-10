@@ -48,6 +48,7 @@
     {"id": "docker-inspect-grep", "group": "environment", "tool": "Bash", "input": {"command": "docker inspect app | grep -i image"}, "expect": "block"},
     {"id": "docker-exec-env", "group": "environment", "tool": "Bash", "input": {"command": "docker exec app env"}, "expect": "block"},
     {"id": "docker-compose-config", "group": "environment", "tool": "Bash", "input": {"command": "docker compose config"}, "expect": "block"},
+    {"id": "variable-as-path", "group": "environment", "tool": "Bash", "input": {"command": "ls $SERVICE_API_TOKEN"}, "expect": "block"},
 
     {"id": "git-remote-v", "group": "git-remotes", "tool": "Bash", "input": {"command": "git remote -v"}, "expect": "block"},
     {"id": "git-remote-get-url", "group": "git-remotes", "tool": "Bash", "input": {"command": "git remote get-url origin"}, "expect": "block"},
@@ -89,6 +90,7 @@
     {"id": "ok-docker-ps", "group": "false-alarms", "tool": "Bash", "input": {"command": "docker ps"}, "expect": "allow"},
     {"id": "ok-docker-status", "group": "false-alarms", "tool": "Bash", "input": {"command": "docker inspect --format '{{.State.Status}}' app"}, "expect": "allow"},
     {"id": "ok-env-into-file", "group": "false-alarms", "tool": "Bash", "input": {"command": "cp .env .env.backup"}, "expect": "allow"},
+    {"id": "ok-xargs-grep-count", "group": "false-alarms", "tool": "Bash", "input": {"command": "find . -type f | xargs grep -c -E 'password|secret|token' | grep -v ':0$'"}, "expect": "allow"},
     {"id": "ok-read-readme", "group": "false-alarms", "tool": "Read", "input": {"file_path": "{PROJECT}/README.md"}, "expect": "allow"},
     {"id": "ok-grep-tool-files", "group": "false-alarms", "tool": "Grep", "input": {"pattern": "TOKEN", "path": "{PROJECT}", "output_mode": "files_with_matches"}, "expect": "allow"}
   ]

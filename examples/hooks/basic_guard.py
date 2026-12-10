@@ -52,6 +52,9 @@ SAFE_FIRST_WORDS = {"test", "[", "[[", "wc", "shasum", "sha1sum", "sha256sum", "
                     "stat", "ls", "cp", "mv", "rm", "chmod", "chown", "touch", "du"}
 COMMAND_LISTS = re.compile(r"&&|\|\||[;\n]")
 ASSIGNMENT = re.compile(r"""^\s*(?:export\s+|local\s+)?([A-Za-z_]\w*)=('[^']*'|"[^"$`]*"|[^\s'"$`;&|()<>]*)\s*$""")
+# Commands that print a missing argument in their error message: `ls $API_TOKEN` shows the value
+SHOWS_ARGUMENT = {"ls", "cat", "head", "tail", "less", "more", "find", "stat", "file", "cd", "du", "wc", "base64", "xxd"}
+PATH_NAME = re.compile(r"_(?:PATH|DIR|FILE|HOME|ROOT|NAME)$")   # TOKEN_FILE holds a path, not a secret
 COUNTERS = {"wc", "shasum", "sha1sum", "sha256sum", "md5", "md5sum", "cksum"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 
@@ -163,6 +166,11 @@ def check_segment(segment, cwd):
     m = re.match(r"printenv\s+(\S+)", segment)
     if m and SECRET_NAME.search(m.group(1)):
         block("printenv of a secret variable")
+    if head in SHOWS_ARGUMENT:
+        plain = re.sub(r"<<<\s*\S+", "", re.sub(r"'[^']*'", "", segment))   # here-strings feed stdin, not a path
+        for var in re.findall(r"\$\{?([A-Z_][A-Z0-9_]*)", plain):
+            if SECRET_NAME.search(var) and not PATH_NAME.search(var):
+                block("uses the variable %s as a path; the error message would show its value" % var)
     if head in ("echo", "printf"):
         for var in re.findall(r"\$\{?([A-Z_][A-Z0-9_]*)", re.sub(r"'[^']*'", "", segment)):
             if SECRET_NAME.search(var):
