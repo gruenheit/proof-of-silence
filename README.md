@@ -2,7 +2,8 @@
 
 > Don't hope your hook keeps secrets. Prove it.
 
-**Status: version 0.1 in preparation.**
+[![Version](https://img.shields.io/badge/version-0.1.0-blue)](CHANGELOG.md)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A test bench for Claude Code `PreToolUse` hooks that are meant to keep secrets out of the transcript. It runs a catalog of everyday accident cases against any hook and reports what the hook blocks, what it lets through, and where it raises false alarms.
 
@@ -11,7 +12,7 @@ A test bench for Claude Code `PreToolUse` hooks that are meant to keep secrets o
 Python 3.9 or newer, standard library only, macOS or Linux.
 
 ```
-git clone <this repository> && cd proof-of-silence
+git clone https://github.com/gruenheit/proof-of-silence.git && cd proof-of-silence
 python3 proof_of_silence.py --hook "python3 /path/to/your_hook.py"
 ```
 
