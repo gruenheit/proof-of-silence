@@ -1,0 +1,13 @@
+{
+  "name": "proof-of-silence",
+  "version": "0.2.0",
+  "description": "Soundcheck for your secret-protection hook: runs real accident cases with decoy secrets against your Claude Code PreToolUse hook and explains what it blocks, what it lets through and where it raises false alarms.",
+  "author": {
+    "name": "Christian Grünheit",
+    "url": "https://gruenheit.de"
+  },
+  "homepage": "https://github.com/gruenheit/proof-of-silence",
+  "repository": "https://github.com/gruenheit/proof-of-silence",
+  "license": "MIT",
+  "keywords": ["security", "secrets", "hooks", "testing", "pretooluse"]
+}

@@ -2,6 +2,17 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.0] - 2026-12-13
+
+### Added
+- Claude Code plugin with the skill `/proof-of-silence:soundcheck`: finds your hook, runs the bench, explains the result
+- `--list-hooks`: prints only the PreToolUse entries of your settings files
+- `--project-dir`: fills in `$CLAUDE_PROJECT_DIR` in the hook command, so project hooks are found
+- `--keep-home`: run the hook with your real `HOME`
+
+### Fixed
+- The hook now runs with the sandbox as `HOME`. Before, a hook comparing paths with `$HOME` let the `Read` cases through and looked worse than it is
+
 ## [0.1.1] - 2026-12-10
 
 ### Added

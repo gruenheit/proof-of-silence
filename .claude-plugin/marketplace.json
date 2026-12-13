@@ -1,0 +1,15 @@
+{
+  "name": "proof-of-silence",
+  "description": "proof-of-silence: a test bench and soundcheck skill for Claude Code secret-protection hooks.",
+  "owner": {
+    "name": "Christian Grünheit",
+    "url": "https://gruenheit.de"
+  },
+  "plugins": [
+    {
+      "name": "proof-of-silence",
+      "source": "./",
+      "description": "Soundcheck for your secret-protection hook: real accident cases, proven leaks, false-alarm checks."
+    }
+  ]
+}
