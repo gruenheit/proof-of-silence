@@ -20,48 +20,57 @@ Run proof-of-silence against the user's hook and explain the result in plain lan
 - **Do not change the hook** unless the user asks for it after seeing the result.
 - **If the user's own hook blocks one of your calls**, say so and stop. Do not rephrase the call to get past it.
 - Quote case ids and commands from the catalog. The report never contains a secret value; keep it that way.
+- Testing a plugin's hook runs that plugin's code, exactly as every Claude Code session already does. Do not
+  test hooks of plugins that are switched off.
 - Do not open the hook's source code for the check. The bench result is the verdict; the source only matters in
   step 4, if the user wants a fix.
 
 ## Steps
 
-### 1. Find the hook
+### 1. Find the hooks
 
-If the user passed a hook command (`$ARGUMENTS`), use it. Still run the listing below once: if the same command
-is registered there, take its `tools`; if not, test `Bash,Read,Grep` and say that this assumption was made.
-
-Otherwise run:
+Run:
 
 ```
-python3 ${CLAUDE_PLUGIN_ROOT}/proof_of_silence.py --list-hooks
+python3 ${CLAUDE_PLUGIN_ROOT}/proof_of_silence.py --list-hooks --project-dir "<current working directory>"
 ```
 
-It prints JSON: every PreToolUse hook from `~/.claude/settings.json`, `.claude/settings.json` and
-`.claude/settings.local.json`, with `scope`, `matcher`, `command` and `tools` (which of Bash, Read and Grep the
-matcher covers).
+It prints JSON: every PreToolUse hook from the user, project, local and managed settings and from **enabled
+plugins**, each with an `id`, `scope` (`user`, `project`, `local`, `managed` or `plugin`), `plugin` (for plugin
+hooks), `matcher`, `command` (plus `args` in exec form) and `tools` (which of Bash, Read and Grep the matcher
+covers). `plugins_not_enabled` names installed plugins that are switched off; their hooks do not run.
 
-- Keep hooks of `type` `command` whose `tools` is not empty.
-- Exactly one: use it. Several: show them in a short list and ask which one is the secret guard (a hook that
-  checks something else, for example SSH quoting, is not the subject). Offer to test each one separately.
-- None: say that no PreToolUse hook for Bash, Read or Grep is configured. Mention the readable starting point
-  `${CLAUDE_PLUGIN_ROOT}/examples/hooks/basic_guard.py` and the README; do not install it unasked.
-- The note in the output says plugin hooks and managed settings are not listed. If the user says the guard
-  comes from a plugin, ask for its command.
+- Testable are hooks of `type` `command` whose `tools` is not empty. Hooks of other types (for example `http`
+  or `prompt`) cannot be tested by the bench; name them.
+- Decide which hooks guard secrets. A hook that checks something else (for example SSH quoting) does not belong
+  in the verdict, but it does no harm in a combined run. If it is unclear, show the list briefly and ask.
+- If `allow_managed_hooks_only` is `true`, only managed hooks run in real sessions; say so and test those.
+- If the user passed a hook command (`$ARGUMENTS`) that is not in the list, test it with `--hook` (step 2) and
+  `--tools Bash,Read,Grep`, and say that this assumption was made.
+- No testable hook: say that no PreToolUse hook for Bash, Read or Grep is configured or enabled. Mention the
+  readable starting point `${CLAUDE_PLUGIN_ROOT}/examples/hooks/basic_guard.py` and the README; do not install
+  it unasked.
 
 ### 2. Run the bench
 
+Test the chosen hooks **together**, the way Claude Code runs them: every hook whose matcher covers the tool sees
+the call, and one block is enough.
+
 ```
-python3 ${CLAUDE_PLUGIN_ROOT}/proof_of_silence.py --hook '<command>' --tools <tools> --project-dir "<current working directory>" -v
+python3 ${CLAUDE_PLUGIN_ROOT}/proof_of_silence.py --listed <ids> --project-dir "<current working directory>" -v
 ```
 
-- `<command>` exactly as in the settings, in single quotes. The bench fills in `$CLAUDE_PROJECT_DIR`, `$HOME`
-  and `~` itself.
-- `<tools>`: the hook's `tools`, comma separated (for example `Bash` or `Bash,Read,Grep`). Do not test a hook
-  against tools it is not registered for.
+- `<ids>`: the chosen ids, comma separated (for example `2` or `2,5`). Each hook keeps its own matcher, and the
+  bench fills in `${CLAUDE_PLUGIN_ROOT}`, `$CLAUDE_PROJECT_DIR`, `$HOME` and `~` itself.
+- For a command passed by the user instead: `--hook '<command>' --tools Bash,Read,Grep` (single quotes;
+  `--hook` can be repeated).
+- If the user wants to know what one hook does alone, run it a second time with only its id and compare.
 - The run takes a few seconds up to a minute.
 
-Exit code 0: every accident stopped, no false alarm. 1: leaks or false alarms. 2: the run itself was invalid
-(report that as a bench problem, not as a verdict on the hook).
+Run the command exactly as shown, without wrappers such as `; echo $?` or pipes: only this form is
+pre-approved, and the summary line ("Protected X of Y …") already tells the result. If the tool result shows an
+exit code, 0 means every accident stopped and no false alarm, 1 leaks or false alarms, 2 an invalid run (report
+that as a bench problem, not as a verdict on the hooks).
 
 ### 3. Explain the result
 

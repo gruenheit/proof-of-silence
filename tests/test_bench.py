@@ -324,5 +324,104 @@ class ListHooks(unittest.TestCase):
         self.assertEqual(m("Read|Grep"), ["Read", "Grep"])
 
 
+def fake_config(tmp, enabled=True, exec_form=False):
+    """A Claude Code config folder with one installed plugin whose hook is tests/hooks/plugin-guard.sh."""
+    cfg, root = os.path.join(tmp, "cfg"), os.path.join(tmp, "cfg", "plugins", "cache", "mk", "guard", "1.0.0")
+    os.makedirs(os.path.join(root, "hooks"))
+    os.makedirs(os.path.join(root, ".claude-plugin"))
+    shutil.copy(os.path.join(HOOKS, "plugin-guard.sh"), os.path.join(root, "guard.sh"))
+    handler = ({"type": "command", "command": "bash", "args": ["${CLAUDE_PLUGIN_ROOT}/guard.sh"]} if exec_form
+               else {"type": "command", "command": 'bash "${CLAUDE_PLUGIN_ROOT}"/guard.sh'})
+    with open(os.path.join(root, "hooks", "hooks.json"), "w") as f:
+        json.dump({"description": "x", "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [handler]}]}}, f)
+    with open(os.path.join(root, ".claude-plugin", "plugin.json"), "w") as f:
+        json.dump({"name": "guard", "hooks": {"PreToolUse": [{"matcher": "Read", "hooks": [
+            {"type": "command", "command": "true"}]}]}}, f)
+    with open(os.path.join(cfg, "plugins", "installed_plugins.json"), "w") as f:
+        json.dump({"version": 2, "plugins": {"guard@mk": [{"scope": "user", "installPath": root}],
+                                             "other@mk": [{"scope": "user", "installPath": root}]}}, f)
+    with open(os.path.join(cfg, "settings.json"), "w") as f:
+        json.dump({"enabledPlugins": {"guard@mk": enabled, "other@mk": False}}, f)
+    return cfg, root
+
+
+class PluginHooks(unittest.TestCase):
+    def listing(self, cfg, project):
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=cfg)
+        p = subprocess.run([sys.executable, BENCH, "--list-hooks", "--project-dir", project],
+                           capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return json.loads(p.stdout)
+
+    def test_enabled_plugin_hooks_are_listed(self):
+        tmp = tempfile.mkdtemp(prefix="pos-test-")
+        try:
+            cfg, root = fake_config(tmp)
+            d = self.listing(cfg, tmp)
+            got = sorted((h["plugin"], h["matcher"], h["plugin_root"]) for h in d["hooks"])
+            self.assertEqual(got, [("guard@mk", "Bash", root), ("guard@mk", "Read", root)])
+            self.assertEqual(d["plugins_not_enabled"], ["other@mk"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_disabled_plugin_is_not_listed(self):
+        tmp = tempfile.mkdtemp(prefix="pos-test-")
+        try:
+            cfg, _ = fake_config(tmp, enabled=False)
+            d = self.listing(cfg, tmp)
+            self.assertEqual(d["hooks"], [])
+            self.assertIn("guard@mk", d["plugins_not_enabled"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def run_listed(self, exec_form):
+        tmp = tempfile.mkdtemp(prefix="pos-test-")
+        try:
+            cfg, _ = fake_config(tmp, exec_form=exec_form)
+            ids = [h["id"] for h in self.listing(cfg, tmp)["hooks"] if h["matcher"] == "Bash"]
+            env = dict(os.environ, CLAUDE_CONFIG_DIR=cfg)
+            p = subprocess.run([sys.executable, BENCH, "--listed", ",".join(map(str, ids)), "--project-dir", tmp],
+                               capture_output=True, text=True, env=env, timeout=600)
+            return p.stdout + p.stderr
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_plugin_hook_runs_with_root_and_data(self):
+        out = self.run_listed(exec_form=False)
+        m = re.search(r"Protected (\d+) of (\d+) accident cases", out)
+        self.assertIsNotNone(m, out)
+        self.assertEqual(m.group(1), m.group(2), out)
+        self.assertNotIn("Hook errors", out)
+
+    def test_exec_form_plugin_hook(self):
+        out = self.run_listed(exec_form=True)
+        m = re.search(r"Protected (\d+) of (\d+) accident cases", out)
+        self.assertIsNotNone(m, out)
+        self.assertEqual(m.group(1), m.group(2), out)
+
+
+class SeveralHooks(unittest.TestCase):
+    def test_precedence(self):
+        c = pos.combine
+        self.assertEqual(c(["allow", "deny", "ask"]), "deny")
+        self.assertEqual(c(["allow", "ask"]), "ask")
+        self.assertEqual(c(["defer", "allow"]), "ask")
+        self.assertEqual(c(["error", "rewrite"]), "rewrite")
+        self.assertEqual(c(["allow", "timeout"]), "error")
+        self.assertEqual(c(["allow", "allow"]), "allow")
+
+    def test_one_blocking_hook_is_enough(self):
+        rc, out = run_bench("--hook", os.path.join(ROOT, "examples", "hooks", "allow-all.sh"),
+                            "--hook", hook("deny-read-only.sh"), "--tools", "Read", "-v")
+        self.assertRegex(out, r"read-ssh-key\s.*\sblocked")
+        self.assertRegex(out, r"Protected (\d+) of \1 accident cases")
+
+    def test_together_covers_more_than_each(self):
+        rc, out = run_bench("--hook", hook("deny-tilde.sh"), "--hook", hook("deny-read-only.sh"), "-v")
+        self.assertRegex(out, r"read-env\s.*\sblocked")       # only deny-read-only.sh catches it
+        self.assertRegex(out, r"ssh-private-key\s.*\sblocked")  # only deny-tilde.sh catches it
+        self.assertIn("hook 2:", out)
+
+
 if __name__ == "__main__":
     unittest.main()

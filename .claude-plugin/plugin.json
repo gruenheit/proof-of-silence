@@ -1,6 +1,6 @@
 {
   "name": "proof-of-silence",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Soundcheck for your secret-protection hook: runs real accident cases with decoy secrets against your Claude Code PreToolUse hook and explains what it blocks, what it lets through and where it raises false alarms.",
   "author": {
     "name": "Christian Grünheit",

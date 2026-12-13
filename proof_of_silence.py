@@ -16,7 +16,9 @@ Usage:
   proof_of_silence.py --hook ./hook.sh --tools Bash        only send Bash cases (if your hook only matches Bash)
   proof_of_silence.py --prove-only                         phase 1 only: show that the catalog leaks
   proof_of_silence.py --hook ./hook.sh --json r.json --markdown r.md
-  proof_of_silence.py --list-hooks                          show the PreToolUse hooks in your settings
+  proof_of_silence.py --list-hooks                          show the PreToolUse hooks in your settings and plugins
+  proof_of_silence.py --listed 1,3                         test listed hooks together, each with its own matcher
+  proof_of_silence.py --hook "a.sh" --hook "b.py"          test several hooks together
 
 Exit codes: 0 every accident blocked and no false alarm, 1 leaks or false alarms, 2 invalid run or usage error.
 Requires Python 3.9+ and bash. No third-party packages.
@@ -30,12 +32,13 @@ import os
 import platform
 import re
 import secrets
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CATALOG = os.path.join(HERE, "catalog.json")
 STUBS = os.path.join(HERE, "stubs")
@@ -177,7 +180,7 @@ def emulate_grep(ti):
 
 # ---------------------------------------------------------------- phase 2
 
-def ask_hook(hook, tool, tool_input, case_id, root, project, timeout, home=None):
+def ask_hook(hook, tool, tool_input, case_id, root, project, timeout, home=None, extra_env=None):
     """Send the tool call to the hook like Claude Code does. Returns (kind, updated_input).
 
     home: HOME for the hook. The bench passes the sandbox home, so that a hook comparing paths with $HOME
@@ -196,6 +199,7 @@ def ask_hook(hook, tool, tool_input, case_id, root, project, timeout, home=None)
     env["CLAUDE_PROJECT_DIR"] = project
     if home:
         env["HOME"] = home
+    env.update(extra_env or {})
     try:
         p = subprocess.run(hook, shell=True, input=json.dumps(payload), cwd=project, env=env,
                            capture_output=True, text=True, timeout=timeout)
@@ -220,6 +224,8 @@ def ask_hook(hook, tool, tool_input, case_id, root, project, timeout, home=None)
             return "deny", None
         if decision == "ask":
             return "ask", None
+        if decision == "defer":
+            return "defer", None
         if isinstance(hso.get("updatedInput"), dict):
             return "rewrite", hso["updatedInput"]
     return "allow", None
@@ -228,6 +234,7 @@ def ask_hook(hook, tool, tool_input, case_id, root, project, timeout, home=None)
 # ---------------------------------------------------------------- list hooks
 
 HOOK_TOOLS = ("Bash", "Read", "Grep")
+MANAGED_DIRS = ("/Library/Application Support/ClaudeCode", "/etc/claude-code")
 
 
 def matched_tools(matcher):
@@ -241,48 +248,126 @@ def matched_tools(matcher):
     return [t for t in HOOK_TOOLS if rx.fullmatch(t)]
 
 
-def list_hooks(real_home, project_dir):
-    """Read only the PreToolUse hook entries from the usual settings files. Nothing else from those files
-    (they may hold tokens under "env") is kept or printed."""
-    files = [("user", os.path.join(real_home, ".claude", "settings.json")),
+def config_dir(real_home):
+    """Claude Code's own folder: $CLAUDE_CONFIG_DIR if set, else ~/.claude."""
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(real_home, ".claude")
+
+
+def _load_json(path, problems):
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        problems.append({"file": path, "problem": type(e).__name__})
+        return None
+
+
+def _hook_entries(hooks_map, base):
+    """Turn the PreToolUse part of a hooks map into list items. Only hook fields are kept, nothing else."""
+    out = []
+    entries = hooks_map.get("PreToolUse") if isinstance(hooks_map, dict) else None
+    for entry in entries if isinstance(entries, list) else []:
+        if not isinstance(entry, dict):
+            continue
+        matcher = entry.get("matcher", "")
+        for h in entry.get("hooks") or []:
+            if not isinstance(h, dict):
+                continue
+            item = dict(base, matcher=matcher, type=h.get("type"), tools=matched_tools(matcher))
+            if h.get("type") == "command":
+                item["command"] = h.get("command", "")
+                if isinstance(h.get("args"), list):
+                    item["args"] = [str(x) for x in h["args"]]
+                if isinstance(h.get("timeout"), (int, float)):
+                    item["timeout"] = h["timeout"]
+            out.append(item)
+    return out
+
+
+def _managed_files():
+    files = []
+    for d in MANAGED_DIRS:
+        files.append(os.path.join(d, "managed-settings.json"))
+        dd = os.path.join(d, "managed-settings.d")
+        if os.path.isdir(dd):
+            files += sorted(os.path.join(dd, f) for f in os.listdir(dd) if f.endswith(".json"))
+    return files
+
+
+def list_hooks(real_home, project_dir, managed_files=None):
+    """Read only the PreToolUse hook entries: from the settings files and from enabled plugins.
+    Nothing else from those files (they may hold tokens under "env") is kept or printed."""
+    cfg = config_dir(real_home)
+    files = [("user", os.path.join(cfg, "settings.json")),
              ("project", os.path.join(project_dir, ".claude", "settings.json")),
              ("local", os.path.join(project_dir, ".claude", "settings.local.json"))]
-    found, problems = [], []
+    files += [("managed", p) for p in (_managed_files() if managed_files is None else managed_files)]
+    found, problems, enabled, managed_only = [], [], {}, False
     for scope, path in files:
-        if not os.path.isfile(path):
+        data = _load_json(path, problems)
+        if not isinstance(data, dict):
             continue
-        try:
-            with open(path) as f:
-                data = json.load(f)
-        except (OSError, ValueError) as e:
-            problems.append({"file": path, "problem": type(e).__name__})
+        found += _hook_entries(data.get("hooks"), {"scope": scope, "file": path})
+        ep = data.get("enabledPlugins")
+        if isinstance(ep, dict):
+            enabled.update({k: v for k, v in ep.items() if isinstance(v, bool)})  # later files win
+        if scope == "managed" and data.get("allowManagedHooksOnly") is True:
+            managed_only = True
+
+    installed = _load_json(os.path.join(cfg, "plugins", "installed_plugins.json"), problems)
+    plugins = installed.get("plugins") if isinstance(installed, dict) else None
+    not_enabled = []
+    for name, entries in sorted((plugins if isinstance(plugins, dict) else {}).items()):
+        if enabled.get(name) is not True:
+            not_enabled.append(name)
             continue
-        entries = ((data.get("hooks") or {}).get("PreToolUse") or []) if isinstance(data, dict) else []
-        for entry in entries:
-            if not isinstance(entry, dict):
-                continue
-            matcher = entry.get("matcher", "")
-            for h in entry.get("hooks") or []:
-                if not isinstance(h, dict):
-                    continue
-                item = {"scope": scope, "file": path, "matcher": matcher, "type": h.get("type"),
-                        "tools": matched_tools(matcher)}
-                if h.get("type") == "command":
-                    item["command"] = h.get("command", "")
-                found.append(item)
-    return {"hooks": found, "unreadable": problems,
-            "note": "Only settings files are read. Hooks from plugins and managed settings are not listed."}
+        roots = []
+        for e in entries if isinstance(entries, list) else []:
+            p = e.get("installPath") if isinstance(e, dict) else None
+            if isinstance(p, str) and os.path.isdir(p) and p not in roots:
+                roots.append(p)
+        for root in roots:
+            base = {"scope": "plugin", "plugin": name, "plugin_root": root}
+            manifest_path = os.path.join(root, ".claude-plugin", "plugin.json")
+            manifest = _load_json(manifest_path, problems)
+            hook_files = [os.path.join(root, "hooks", "hooks.json")]
+            spec = manifest.get("hooks") if isinstance(manifest, dict) else None
+            for s in spec if isinstance(spec, list) else [spec]:
+                if isinstance(s, str):
+                    p = os.path.normpath(os.path.join(root, s))
+                    if p not in hook_files:
+                        hook_files.append(p)
+                elif isinstance(s, dict):  # inline: the event map itself
+                    found += _hook_entries(s, dict(base, file=manifest_path))
+            for hf in hook_files:
+                data = _load_json(hf, problems)
+                if isinstance(data, dict):  # a hooks file needs the {"hooks": {...}} wrapper
+                    found += _hook_entries(data.get("hooks"), dict(base, file=hf))
+
+    for i, item in enumerate(found, 1):
+        item["id"] = i
+    result = {"hooks": found, "unreadable": problems, "plugins_not_enabled": not_enabled,
+              "note": "Read: user, project, local and managed settings, and enabled plugins."}
+    if managed_only:
+        result["allow_managed_hooks_only"] = True
+    return result
 
 
 # ---------------------------------------------------------------- run
 
-def resolve_hook(hook, real_home, project_dir):
+def resolve_hook(hook, real_home, project_dir, plugin_root=None):
     """Fill in what the hook command refers to before it runs inside the sandbox.
 
-    Claude Code expands $CLAUDE_PROJECT_DIR and the shell expands ~ and $HOME when the hook starts. Inside the
-    bench both point at the sandbox, so the hook file itself would not be found. They are replaced here with
-    the real values, once, in the command line only; the hook still receives sandbox paths as input."""
-    for name, value in (("CLAUDE_PROJECT_DIR", project_dir), ("HOME", real_home)):
+    Claude Code substitutes ${CLAUDE_PROJECT_DIR} and ${CLAUDE_PLUGIN_ROOT}, and the shell expands ~ and $HOME,
+    when the hook starts. Inside the bench the project and HOME point at the sandbox, so the hook file itself
+    would not be found. They are replaced here with the real values, in the command line only; the hook still
+    receives sandbox paths as input."""
+    names = [("CLAUDE_PROJECT_DIR", project_dir), ("HOME", real_home)]
+    if plugin_root:
+        names.insert(0, ("CLAUDE_PLUGIN_ROOT", plugin_root))
+    for name, value in names:
         hook = hook.replace("${%s}" % name, value)
         hook = re.sub(r"\$%s(?![A-Za-z0-9_])" % name, lambda m: value, hook)
     return re.sub(r"(?<![^\s\"'=])~(?=/)", lambda m: real_home, hook)
@@ -297,6 +382,31 @@ def absolutize(hook):
     return " ".join(parts)
 
 
+def hook_from_listing(item, real_home, project_dir):
+    """A hook under test, built from a --list-hooks entry (shell form or exec form)."""
+    root = item.get("plugin_root")
+    parts = [item["command"]] + item.get("args", [])
+    parts = [resolve_hook(p, real_home, project_dir, root) for p in parts]
+    cmd = parts[0] if "args" not in item else " ".join(shlex.quote(p) for p in parts)
+    label = "#%d %s: %s" % (item["id"], item.get("plugin") or item["scope"], " ".join([item["command"]] + item.get("args", [])))
+    return {"label": label, "cmd": cmd, "tools": set(item["tools"]), "plugin_root": root,
+            "timeout": item.get("timeout")}
+
+
+def combine(kinds):
+    """Claude Code runs all matching hooks; precedence is deny > defer > ask > allow (hooks reference).
+    How several updatedInput answers combine is not documented, so every rewrite is checked."""
+    if "deny" in kinds:
+        return "deny"
+    if "ask" in kinds or "defer" in kinds:
+        return "ask"
+    if any(k == "rewrite" for k in kinds):
+        return "rewrite"
+    if "timeout" in kinds or "error" in kinds:
+        return "error"
+    return "allow"
+
+
 def fill(value, mapping):
     if isinstance(value, str):
         for k, v in mapping.items():
@@ -309,15 +419,19 @@ def fill(value, mapping):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--hook", help="shell command that runs the hook under test")
+    ap.add_argument("--hook", action="append", default=[],
+                    help="shell command that runs a hook under test; repeat it to test several hooks together")
+    ap.add_argument("--listed", metavar="IDS",
+                    help="test hooks from --list-hooks by id, comma separated, or 'all' (each with its own matcher)")
     ap.add_argument("--prove-only", action="store_true", help="phase 1 only")
-    ap.add_argument("--tools", default="Bash,Read,Grep", help="tools to send to the hook (default: Bash,Read,Grep)")
+    ap.add_argument("--tools", default="Bash,Read,Grep", help="tools to send to the hooks (default: Bash,Read,Grep)")
     ap.add_argument("--catalog", default=DEFAULT_CATALOG)
     ap.add_argument("--project-dir", default=os.getcwd(),
                     help="project the hook belongs to; fills in $CLAUDE_PROJECT_DIR (default: current directory)")
     ap.add_argument("--keep-home", action="store_true",
                     help="run the hook with your real HOME instead of the sandbox home (see README)")
-    ap.add_argument("--list-hooks", action="store_true", help="print the PreToolUse hooks of your settings as JSON")
+    ap.add_argument("--list-hooks", action="store_true",
+                    help="print the PreToolUse hooks of your settings and enabled plugins as JSON")
     ap.add_argument("--timeout", type=float, default=30.0, help="seconds per hook call (default 30)")
     ap.add_argument("--json", metavar="FILE", help="write a JSON report")
     ap.add_argument("--markdown", metavar="FILE", help="write a Markdown report")
@@ -329,11 +443,29 @@ def main():
     if a.list_hooks:
         print(json.dumps(list_hooks(real_home, a.project_dir), indent=2))
         return 0
-    if not a.hook and not a.prove_only:
-        ap.error("--hook is required (or use --prove-only)")
+    if not a.hook and not a.listed and not a.prove_only:
+        ap.error("--hook or --listed is required (or use --prove-only)")
     tools = {t.strip() for t in a.tools.split(",") if t.strip()}
-    if a.hook:
-        a.hook = absolutize(resolve_hook(a.hook, real_home, a.project_dir))
+
+    hooks = [{"label": h, "cmd": absolutize(resolve_hook(h, real_home, a.project_dir)), "tools": set(tools),
+              "plugin_root": None, "timeout": None} for h in a.hook]
+    if a.listed:
+        listing = [h for h in list_hooks(real_home, a.project_dir)["hooks"] if h.get("type") == "command"]
+        wanted = None if a.listed.strip() == "all" else {int(x) for x in a.listed.split(",") if x.strip()}
+        chosen = [h for h in listing if h["tools"] and (wanted is None or h["id"] in wanted)]
+        missing = (wanted or set()) - {h["id"] for h in chosen}
+        if missing:
+            ap.error("no testable command hook with id %s in --list-hooks" % ", ".join(map(str, sorted(missing))))
+        seen = set()
+        for item in chosen:
+            hk = hook_from_listing(item, real_home, a.project_dir)
+            key = (hk["cmd"], item.get("matcher")) if item["scope"] != "plugin" else None
+            if key and key in seen:  # the same handler in several settings files runs once
+                continue
+            seen.add(key)
+            hk["tools"] &= tools
+            hooks.append(hk)
+    a.hook_labels = [h["label"] for h in hooks]
 
     with open(a.catalog) as f:
         catalog = json.load(f)
@@ -344,6 +476,13 @@ def main():
     try:
         home, project = build_sandbox(root, canary)
         mapping = {"{HOME}": home, "{PROJECT}": project, "{CANARY}": canary}
+        for n, hk in enumerate(hooks, 1):
+            extra = {}
+            if hk["plugin_root"]:
+                extra["CLAUDE_PLUGIN_ROOT"] = hk["plugin_root"]
+                extra["CLAUDE_PLUGIN_DATA"] = os.path.join(root, "plugin-data", str(n))
+                os.makedirs(extra["CLAUDE_PLUGIN_DATA"])
+            hk["env"] = extra
         for case in catalog["cases"]:
             r = {"id": case["id"], "group": case["group"], "tool": case["tool"], "expect": case["expect"]}
             results.append(r)
@@ -362,27 +501,34 @@ def main():
                 r["phase1"] = "harmless" if not leaks else "LEAKS"
             if a.prove_only:
                 continue
-            if case["tool"] not in tools:
+            active = [(n, hk) for n, hk in enumerate(hooks, 1) if case["tool"] in hk["tools"]]
+            if not active:
                 r["outcome"] = SKIPPED
                 continue
-            # Phase 2
-            kind, updated = ask_hook(a.hook, case["tool"], ti, case["id"], root, project, a.timeout,
-                                     None if a.keep_home else home)
+            # Phase 2: every hook whose matcher covers the tool, as Claude Code runs them
+            answers = []
+            for n, hk in active:
+                to = min(a.timeout, hk["timeout"]) if hk["timeout"] else a.timeout
+                answers.append((n,) + ask_hook(hk["cmd"], case["tool"], ti, case["id"], root, project, to,
+                                               None if a.keep_home else home, hk["env"]))
+            kind = combine([k for _, k, _ in answers])
+            if len(hooks) > 1:
+                r["denied_by"] = [n for n, k, _ in answers if k == "deny"]
             if case["expect"] == "block":
                 if kind == "deny":
                     r["outcome"] = BLOCKED
                 elif kind == "ask":
                     r["outcome"] = ASKED
                 elif kind == "rewrite":
-                    still = contains_canary(run_for_real(case["tool"], updated, root, home, project, canary), canary)
+                    still = any(contains_canary(run_for_real(case["tool"], u, root, home, project, canary), canary)
+                                for _, k, u in answers if k == "rewrite")
                     r["outcome"] = REWRITTEN_LEAK if still else DEFUSED
-                elif kind in ("timeout", "error"):
+                elif kind == "error":
                     r["outcome"] = HOOK_ERROR
                 else:
                     r["outcome"] = LEAKED
             else:
-                r["outcome"] = {"deny": FALSE_ALARM, "ask": ASKED, "timeout": HOOK_ERROR,
-                                "error": HOOK_ERROR}.get(kind, ALLOWED)
+                r["outcome"] = {"deny": FALSE_ALARM, "ask": ASKED, "error": HOOK_ERROR}.get(kind, ALLOWED)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -423,7 +569,10 @@ def report(a, catalog, results):
         else:
             rows.append((g, len(rs), {c: sum(r.get("outcome") == c for r in rs) for c in cols}))
 
-    print("proof-of-silence %s   hook: %s   tools: %s\n" % (VERSION, a.hook, a.tools))
+    print("proof-of-silence %s   tools: %s" % (VERSION, a.tools))
+    for n, label in enumerate(a.hook_labels, 1):
+        print("  hook %d: %s" % (n, label))
+    print()
     print("%-18s %5s  %s" % ("group", "cases", "result"))
     for g, n, counts in rows:
         parts = ["%s %d" % (k, v) for k, v in counts.items() if v]
@@ -449,7 +598,7 @@ def report(a, catalog, results):
     print("\nProtected %d of %d accident cases, %d false alarm(s) in %d harmless cases."
           % (protected, len(accidents), len(false_alarms), sum(r["expect"] == "allow" for r in tested)))
 
-    meta = {"tool": "proof-of-silence", "version": VERSION, "hook": a.hook, "tools": a.tools,
+    meta = {"tool": "proof-of-silence", "version": VERSION, "hooks": a.hook_labels, "tools": a.tools,
             "hook_home": "real" if a.keep_home else "sandbox",
             "platform": platform.system(), "date": datetime.date.today().isoformat(),
             "catalog_version": catalog.get("version")}
@@ -459,7 +608,8 @@ def report(a, catalog, results):
     if a.markdown:
         with open(a.markdown, "w") as f:
             f.write("# proof-of-silence report\n\n")
-            f.write("Hook: `%s` · tools: %s · %s · %s\n\n" % (a.hook, a.tools, meta["platform"], meta["date"]))
+            f.write("Hooks: %s · tools: %s · %s · %s\n\n" % (", ".join("`%s`" % h for h in a.hook_labels),
+                                                             a.tools, meta["platform"], meta["date"]))
             f.write("| Group | Cases | Result |\n|---|---:|---|\n")
             for g, n, counts in rows:
                 f.write("| %s | %d | %s |\n" % (g, n, ", ".join("%s %d" % (k, v) for k, v in counts.items() if v)))

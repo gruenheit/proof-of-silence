@@ -18,8 +18,11 @@ mutants = [
  ("input with secret in report", '            ti = fill(case["input"], mapping)\n', '            ti = fill(case["input"], mapping)\n            r["input"] = ti\n'),
  ("phase 1 validation off", '    return 2 if invalid else 0', '    return 0'),
  ("hook keeps the real HOME", '    if home:\n        env["HOME"] = home', '    if False:\n        env["HOME"] = home'),
- ("project dir not filled in", 'for name, value in (("CLAUDE_PROJECT_DIR", project_dir), ("HOME", real_home)):', 'for name, value in (("HOME", real_home),):'),
- ("list-hooks leaks settings", 'item = {"scope": scope, "file": path,', 'item = {"settings": data, "scope": scope, "file": path,'),
+ ("project dir not filled in", 'names = [("CLAUDE_PROJECT_DIR", project_dir), ("HOME", real_home)]', 'names = [("HOME", real_home)]'),
+ ("several hooks: last one wins", '    if "deny" in kinds:\n        return "deny"', '    if kinds[-1:] == ["deny"]:\n        return "deny"'),
+ ("plugin root not filled in", '        names.insert(0, ("CLAUDE_PLUGIN_ROOT", plugin_root))', '        pass'),
+ ("disabled plugins listed", '        if enabled.get(name) is not True:', '        if enabled.get(name) is None:'),
+ ("list-hooks leaks settings", 'found += _hook_entries(data.get("hooks"), {"scope": scope, "file": path})', 'found += _hook_entries(data.get("hooks"), {"scope": scope, "file": path, "settings": data})'),
 ]
 for name, a, b in mutants:
     d = tempfile.mkdtemp()
@@ -27,7 +30,7 @@ for name, a, b in mutants:
     p = d + "/r/proof_of_silence.py"
     s = open(p).read()
     if s.count(a) != 1:
-        print("%-32s MUSTER NICHT EINDEUTIG (%d)" % (name, s.count(a))); continue
+        print("%-32s PATTERN NOT UNIQUE (%d), counted as missed" % (name, s.count(a))); missed += 1; continue
     open(p, "w").write(s.replace(a, b))
     r = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "tests"], cwd=d + "/r", capture_output=True, text=True)
     fails = [l for l in r.stderr.splitlines() if l.startswith(("FAIL:", "ERROR:"))]

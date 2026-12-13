@@ -2,6 +2,18 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] - 2026-12-13
+
+### Added
+- `--list-hooks` also lists hooks of enabled plugins and managed settings, including exec form (`command` plus `args`)
+- `--listed IDS` and repeatable `--hook`: test several hooks together, each with its own matcher
+- Plugin hooks run with `${CLAUDE_PLUGIN_ROOT}` filled in and `CLAUDE_PLUGIN_ROOT`/`CLAUDE_PLUGIN_DATA` set
+- A hook's own `timeout` is respected; `defer` counts like `ask`
+- The soundcheck skill tests the secret guards together, plugin hooks included
+
+### Fixed
+- The mutation check counted a mutant whose pattern no longer matched as caught
+
 ## [0.2.0] - 2026-12-13
 
 ### Added

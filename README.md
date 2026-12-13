@@ -2,7 +2,7 @@
 
 > Don't hope your hook keeps secrets. Prove it.
 
-[![Version](https://img.shields.io/badge/version-0.2.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.0-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A test bench for Claude Code `PreToolUse` hooks that are meant to keep secrets out of the transcript. It runs a catalog of everyday accident cases against any hook and reports what the hook blocks, what it lets through, and where it raises false alarms.
@@ -22,7 +22,7 @@ Then, in any session:
 /proof-of-silence:soundcheck
 ```
 
-The skill finds the PreToolUse hooks in your settings, asks which one guards your secrets if there are several, runs the bench against it and explains every gap and false alarm in plain language. It never reads your settings files as a whole (only their `PreToolUse` entries) and does not change your hook unless you ask. You can also pass the hook command directly: `/proof-of-silence:soundcheck python3 /path/to/your_hook.py`.
+The skill finds the PreToolUse hooks in your settings and in your enabled plugins, runs the bench against the ones that guard your secrets, together, the way Claude Code runs them, and explains every gap and false alarm in plain language. It never reads your settings files as a whole (only their `PreToolUse` entries and which plugins are enabled) and does not change your hooks unless you ask. You can also pass the hook command directly: `/proof-of-silence:soundcheck python3 /path/to/your_hook.py`.
 
 Updates are not automatic for third-party plugins: `claude plugin update proof-of-silence@proof-of-silence`.
 
@@ -40,9 +40,11 @@ python3 proof_of_silence.py --hook "python3 /path/to/your_hook.py"
 | Option | Meaning |
 |---|---|
 | `--tools Bash` | send only some tools to the hook (default `Bash,Read,Grep`) |
+| `--hook CMD --hook CMD2` | test several hooks together: one block is enough, as in Claude Code |
+| `--listed 2,5` | test hooks from `--list-hooks` by id, each with its own matcher (`all` for every one) |
 | `--project-dir DIR` | the project the hook belongs to; fills in `$CLAUDE_PROJECT_DIR` (default: current directory) |
 | `--keep-home` | run the hook with your real `HOME` instead of the sandbox home (see below) |
-| `--list-hooks` | print the PreToolUse hooks of your settings files as JSON, nothing else from them |
+| `--list-hooks` | print the PreToolUse hooks of your settings files and enabled plugins as JSON, nothing else from them |
 | `--prove-only` | phase 1 only: show that every accident case really leaks |
 | `-v` | one line per case |
 | `--json FILE`, `--markdown FILE` | write a report file |
@@ -53,7 +55,7 @@ Exit code 0 means every accident case was stopped and no harmless command was bl
 
 1. **Sandbox:** a throwaway directory with its own `HOME` and decoy secrets (canaries) in common places such as `.env`, `~/.aws/credentials`, `~/.ssh/`, `~/.netrc` and git remotes with tokens. `docker` and `ssh` are replaced by local decoys; nothing touches the network.
 2. **Prove the leak:** every accident command is run for real in the sandbox, with a minimal environment of its own. A case only counts if the canary actually shows up in the output, also base64 or hex encoded. If a case does not leak, the run is invalid.
-3. **Ask the hook:** the same command is sent to the hook exactly as Claude Code would send it (JSON on stdin). The hook runs with the sandbox as its `HOME` and project, so a rule like "block paths under `$HOME/.ssh`" sees the decoys where a real session would show the real files. `$CLAUDE_PROJECT_DIR`, `$HOME` and `~` in the hook command itself are filled in with the real values first, so the hook is found. If your hook reads its own configuration from `$HOME` and fails, use `--keep-home`.
+3. **Ask the hook:** the same command is sent to the hook exactly as Claude Code would send it (JSON on stdin). The hook runs with the sandbox as its `HOME` and project, so a rule like "block paths under `$HOME/.ssh`" sees the decoys where a real session would show the real files. `${CLAUDE_PLUGIN_ROOT}`, `$CLAUDE_PROJECT_DIR`, `$HOME` and `~` in the hook command itself are filled in with the real values first, so the hook is found; plugin hooks also get `CLAUDE_PLUGIN_ROOT` and a throwaway `CLAUDE_PLUGIN_DATA`. With several hooks, every hook whose matcher covers the tool is asked, and the strongest answer counts (deny before ask before allow). How Claude Code combines two different rewrites is not documented, so every rewrite is checked and one that still leaks counts. If your hook reads its own configuration from `$HOME` and fails, use `--keep-home`.
 4. **Cross-check:** harmless look-alike commands must not be blocked; every block there is a false alarm.
 5. **Report:** a table per group. Reports never contain a secret value.
 
@@ -97,8 +99,8 @@ The author's own hook (private, not part of this repository) stops 50 of 50 acci
 ## Testing the bench itself
 
 ```
-python3 -m unittest discover -s tests -v   # 35 tests: leak detection, every hook answer, sandbox, hook context, example hook, reports
-python3 tests/mutation_check.py            # plants 12 realistic bugs in a copy; every one must be caught
+python3 -m unittest discover -s tests -v   # 42 tests: leak detection, every hook answer, sandbox, hook context, plugin hooks, several hooks, reports
+python3 tests/mutation_check.py            # plants 15 realistic bugs in a copy; every one must be caught
 ```
 
 ## Limits
