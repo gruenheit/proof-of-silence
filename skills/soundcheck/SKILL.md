@@ -74,7 +74,12 @@ that as a bench problem, not as a verdict on the hooks).
 
 ### 3. Explain the result
 
-Write in the user's language, in this order:
+Write in the user's language. Take it from the user's own messages in this session and from their instructions
+(for example a CLAUDE.md that names a working language), not from the bench output, which is always English.
+If neither tells you, write in English. Keep case ids, group names and outcome words (`blocked`, `LEAKED`, …)
+as the bench prints them, so they can be matched with the report.
+
+Answer in this order:
 
 1. **One sentence** with the overall picture: "Protected X of Y accident cases, Z false alarm(s)."
 2. **A small table per group**, with the numbers exactly as the bench prints them in its summary lines

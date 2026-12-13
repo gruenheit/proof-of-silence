@@ -2,7 +2,7 @@
 
 > Don't hope your hook keeps secrets. Prove it.
 
-[![Version](https://img.shields.io/badge/version-0.3.0-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.3.1-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A test bench for Claude Code `PreToolUse` hooks that are meant to keep secrets out of the transcript. It runs a catalog of everyday accident cases against any hook and reports what the hook blocks, what it lets through, and where it raises false alarms.
