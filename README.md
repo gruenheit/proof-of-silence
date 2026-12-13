@@ -26,6 +26,13 @@ The skill finds the PreToolUse hooks in your settings and in your enabled plugin
 
 Updates are not automatic for third-party plugins: `claude plugin update proof-of-silence@proof-of-silence`.
 
+To remove it completely, uninstall the plugin and then the marketplace. `uninstall` alone leaves the marketplace registered:
+
+```
+/plugin uninstall proof-of-silence@proof-of-silence
+/plugin marketplace remove proof-of-silence
+```
+
 ## Quick start
 
 Python 3.9 or newer, standard library only, macOS or Linux.

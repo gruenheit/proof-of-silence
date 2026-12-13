@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+- README: how to remove the plugin completely (uninstall, then remove the marketplace)
+
 ## [0.3.1] - 2026-12-13
 
 ### Changed
