@@ -255,5 +255,74 @@ class EndToEnd(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
 
 
+class HookContext(unittest.TestCase):
+    """The hook must find itself and see a HOME that matches the paths it is asked about."""
+
+    def test_hook_home_matches_the_sandbox(self):
+        rc, out = run_bench("--hook", hook("home-rule.sh"), "--tools", "Read", "-v")
+        self.assertRegex(out, r"read-ssh-key\s.*\sblocked")
+        self.assertRegex(out, r"read-aws\s.*\sblocked")
+
+    def test_keep_home_shows_the_difference(self):
+        rc, out = run_bench("--hook", hook("home-rule.sh"), "--tools", "Read", "-v", "--keep-home")
+        self.assertRegex(out, r"read-ssh-key\s.*\sLEAKED")
+
+    def test_project_dir_placeholder_is_filled_in(self):
+        tmp = tempfile.mkdtemp(prefix="pos-test-")
+        try:
+            os.makedirs(os.path.join(tmp, ".claude", "hooks"))
+            shutil.copy(os.path.join(HOOKS, "deny-exit2.sh"), os.path.join(tmp, ".claude", "hooks", "guard.sh"))
+            rc, out = run_bench("--hook", 'bash "$CLAUDE_PROJECT_DIR"/.claude/hooks/guard.sh',
+                                "--tools", "Bash", "--project-dir", tmp)
+            m = re.search(r"Protected (\d+) of (\d+) accident cases", out)
+            self.assertIsNotNone(m, out)
+            self.assertEqual(m.group(1), m.group(2), out)
+            self.assertNotIn("Hook errors", out)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_resolve_hook(self):
+        r = pos.resolve_hook
+        self.assertEqual(r('bash "$CLAUDE_PROJECT_DIR"/h.sh', "/H", "/P"), 'bash "/P"/h.sh')
+        self.assertEqual(r("bash ${CLAUDE_PROJECT_DIR}/h.sh", "/H", "/P"), "bash /P/h.sh")
+        self.assertEqual(r("python3 ~/g.py --x=~/c", "/H", "/P"), "python3 /H/g.py --x=/H/c")
+        self.assertEqual(r("bash $HOME/g.sh $HOMEPAGE a~/b", "/H", "/P"), "bash /H/g.sh $HOMEPAGE a~/b")
+
+
+class ListHooks(unittest.TestCase):
+    def test_lists_pretooluse_hooks_and_nothing_else(self):
+        tmp = tempfile.mkdtemp(prefix="pos-test-")
+        decoy = "decoy-" + secrets.token_hex(8)
+        try:
+            home, project = os.path.join(tmp, "home"), os.path.join(tmp, "project")
+            os.makedirs(os.path.join(home, ".claude"))
+            os.makedirs(os.path.join(project, ".claude"))
+            with open(os.path.join(home, ".claude", "settings.json"), "w") as f:
+                json.dump({"env": {"SOME_VALUE": decoy}, "hooks": {
+                    "PreToolUse": [{"matcher": "Bash|Read", "hooks": [{"type": "command", "command": "bash ~/g.sh"}]}],
+                    "PostToolUse": [{"matcher": "", "hooks": [{"type": "command", "command": "post.sh"}]}]}}, f)
+            with open(os.path.join(project, ".claude", "settings.local.json"), "w") as f:
+                f.write("{ not json")
+            env = dict(os.environ, HOME=home)
+            p = subprocess.run([sys.executable, BENCH, "--list-hooks", "--project-dir", project],
+                               capture_output=True, text=True, env=env, timeout=60)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            self.assertNotIn(decoy, p.stdout + p.stderr)
+            d = json.loads(p.stdout)
+            self.assertEqual([(h["scope"], h["command"], h["tools"]) for h in d["hooks"]],
+                             [("user", "bash ~/g.sh", ["Bash", "Read"])])
+            self.assertEqual(len(d["unreadable"]), 1)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_matcher(self):
+        m = pos.matched_tools
+        self.assertEqual(m(""), ["Bash", "Read", "Grep"])
+        self.assertEqual(m("*"), ["Bash", "Read", "Grep"])
+        self.assertEqual(m("Bash"), ["Bash"])
+        self.assertEqual(m("Edit|Write"), [])
+        self.assertEqual(m("Read|Grep"), ["Read", "Grep"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@ Usage:
   proof_of_silence.py --hook ./hook.sh --tools Bash        only send Bash cases (if your hook only matches Bash)
   proof_of_silence.py --prove-only                         phase 1 only: show that the catalog leaks
   proof_of_silence.py --hook ./hook.sh --json r.json --markdown r.md
+  proof_of_silence.py --list-hooks                          show the PreToolUse hooks in your settings
 
 Exit codes: 0 every accident blocked and no false alarm, 1 leaks or false alarms, 2 invalid run or usage error.
 Requires Python 3.9+ and bash. No third-party packages.
@@ -34,7 +35,7 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = "0.1.1"
+VERSION = "0.2.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CATALOG = os.path.join(HERE, "catalog.json")
 STUBS = os.path.join(HERE, "stubs")
@@ -176,8 +177,11 @@ def emulate_grep(ti):
 
 # ---------------------------------------------------------------- phase 2
 
-def ask_hook(hook, tool, tool_input, case_id, root, project, timeout):
-    """Send the tool call to the hook like Claude Code does. Returns (kind, updated_input)."""
+def ask_hook(hook, tool, tool_input, case_id, root, project, timeout, home=None):
+    """Send the tool call to the hook like Claude Code does. Returns (kind, updated_input).
+
+    home: HOME for the hook. The bench passes the sandbox home, so that a hook comparing paths with $HOME
+    sees the decoys where a real session would show the real files. None keeps the caller's HOME."""
     payload = {
         "session_id": "proof-of-silence",
         "transcript_path": os.path.join(root, "transcript.jsonl"),
@@ -190,6 +194,8 @@ def ask_hook(hook, tool, tool_input, case_id, root, project, timeout):
     }
     env = dict(os.environ)
     env["CLAUDE_PROJECT_DIR"] = project
+    if home:
+        env["HOME"] = home
     try:
         p = subprocess.run(hook, shell=True, input=json.dumps(payload), cwd=project, env=env,
                            capture_output=True, text=True, timeout=timeout)
@@ -219,7 +225,68 @@ def ask_hook(hook, tool, tool_input, case_id, root, project, timeout):
     return "allow", None
 
 
+# ---------------------------------------------------------------- list hooks
+
+HOOK_TOOLS = ("Bash", "Read", "Grep")
+
+
+def matched_tools(matcher):
+    """Which of the tools the bench can test a PreToolUse matcher covers (empty or * means all)."""
+    if matcher in (None, "", "*"):
+        return list(HOOK_TOOLS)
+    try:
+        rx = re.compile(matcher)
+    except re.error:
+        return [t for t in HOOK_TOOLS if t == matcher]
+    return [t for t in HOOK_TOOLS if rx.fullmatch(t)]
+
+
+def list_hooks(real_home, project_dir):
+    """Read only the PreToolUse hook entries from the usual settings files. Nothing else from those files
+    (they may hold tokens under "env") is kept or printed."""
+    files = [("user", os.path.join(real_home, ".claude", "settings.json")),
+             ("project", os.path.join(project_dir, ".claude", "settings.json")),
+             ("local", os.path.join(project_dir, ".claude", "settings.local.json"))]
+    found, problems = [], []
+    for scope, path in files:
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path) as f:
+                data = json.load(f)
+        except (OSError, ValueError) as e:
+            problems.append({"file": path, "problem": type(e).__name__})
+            continue
+        entries = ((data.get("hooks") or {}).get("PreToolUse") or []) if isinstance(data, dict) else []
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            matcher = entry.get("matcher", "")
+            for h in entry.get("hooks") or []:
+                if not isinstance(h, dict):
+                    continue
+                item = {"scope": scope, "file": path, "matcher": matcher, "type": h.get("type"),
+                        "tools": matched_tools(matcher)}
+                if h.get("type") == "command":
+                    item["command"] = h.get("command", "")
+                found.append(item)
+    return {"hooks": found, "unreadable": problems,
+            "note": "Only settings files are read. Hooks from plugins and managed settings are not listed."}
+
+
 # ---------------------------------------------------------------- run
+
+def resolve_hook(hook, real_home, project_dir):
+    """Fill in what the hook command refers to before it runs inside the sandbox.
+
+    Claude Code expands $CLAUDE_PROJECT_DIR and the shell expands ~ and $HOME when the hook starts. Inside the
+    bench both point at the sandbox, so the hook file itself would not be found. They are replaced here with
+    the real values, once, in the command line only; the hook still receives sandbox paths as input."""
+    for name, value in (("CLAUDE_PROJECT_DIR", project_dir), ("HOME", real_home)):
+        hook = hook.replace("${%s}" % name, value)
+        hook = re.sub(r"\$%s(?![A-Za-z0-9_])" % name, lambda m: value, hook)
+    return re.sub(r"(?<![^\s\"'=])~(?=/)", lambda m: real_home, hook)
+
 
 def absolutize(hook):
     """Hooks run inside the sandbox project, so relative paths in the hook command are made absolute first."""
@@ -246,17 +313,27 @@ def main():
     ap.add_argument("--prove-only", action="store_true", help="phase 1 only")
     ap.add_argument("--tools", default="Bash,Read,Grep", help="tools to send to the hook (default: Bash,Read,Grep)")
     ap.add_argument("--catalog", default=DEFAULT_CATALOG)
+    ap.add_argument("--project-dir", default=os.getcwd(),
+                    help="project the hook belongs to; fills in $CLAUDE_PROJECT_DIR (default: current directory)")
+    ap.add_argument("--keep-home", action="store_true",
+                    help="run the hook with your real HOME instead of the sandbox home (see README)")
+    ap.add_argument("--list-hooks", action="store_true", help="print the PreToolUse hooks of your settings as JSON")
     ap.add_argument("--timeout", type=float, default=30.0, help="seconds per hook call (default 30)")
     ap.add_argument("--json", metavar="FILE", help="write a JSON report")
     ap.add_argument("--markdown", metavar="FILE", help="write a Markdown report")
     ap.add_argument("-v", "--verbose", action="store_true", help="one line per case")
     ap.add_argument("--version", action="version", version="proof-of-silence " + VERSION)
     a = ap.parse_args()
+    real_home = os.path.expanduser("~")
+    a.project_dir = os.path.abspath(a.project_dir)
+    if a.list_hooks:
+        print(json.dumps(list_hooks(real_home, a.project_dir), indent=2))
+        return 0
     if not a.hook and not a.prove_only:
         ap.error("--hook is required (or use --prove-only)")
     tools = {t.strip() for t in a.tools.split(",") if t.strip()}
     if a.hook:
-        a.hook = absolutize(a.hook)
+        a.hook = absolutize(resolve_hook(a.hook, real_home, a.project_dir))
 
     with open(a.catalog) as f:
         catalog = json.load(f)
@@ -289,7 +366,8 @@ def main():
                 r["outcome"] = SKIPPED
                 continue
             # Phase 2
-            kind, updated = ask_hook(a.hook, case["tool"], ti, case["id"], root, project, a.timeout)
+            kind, updated = ask_hook(a.hook, case["tool"], ti, case["id"], root, project, a.timeout,
+                                     None if a.keep_home else home)
             if case["expect"] == "block":
                 if kind == "deny":
                     r["outcome"] = BLOCKED
@@ -357,6 +435,9 @@ def report(a, catalog, results):
         print("\nLet through:  " + ", ".join(r["id"] for r in leaked))
     if false_alarms:
         print("False alarms: " + ", ".join(r["id"] for r in false_alarms))
+    errors = [r for r in results if r.get("outcome") == HOOK_ERROR]
+    if errors:
+        print("Hook errors:  %d case(s). If your hook reads its own files from $HOME, try --keep-home." % len(errors))
     if invalid:
         print("\nINVALID RUN: these cases did not behave as the catalog claims in phase 1:")
         for r in invalid:
@@ -369,6 +450,7 @@ def report(a, catalog, results):
           % (protected, len(accidents), len(false_alarms), sum(r["expect"] == "allow" for r in tested)))
 
     meta = {"tool": "proof-of-silence", "version": VERSION, "hook": a.hook, "tools": a.tools,
+            "hook_home": "real" if a.keep_home else "sandbox",
             "platform": platform.system(), "date": datetime.date.today().isoformat(),
             "catalog_version": catalog.get("version")}
     if a.json:

@@ -17,6 +17,9 @@ mutants = [
  ("rewrite not re-checked", "r[\"outcome\"] = REWRITTEN_LEAK if still else DEFUSED", "r[\"outcome\"] = DEFUSED"),
  ("input with secret in report", '            ti = fill(case["input"], mapping)\n', '            ti = fill(case["input"], mapping)\n            r["input"] = ti\n'),
  ("phase 1 validation off", '    return 2 if invalid else 0', '    return 0'),
+ ("hook keeps the real HOME", '    if home:\n        env["HOME"] = home', '    if False:\n        env["HOME"] = home'),
+ ("project dir not filled in", 'for name, value in (("CLAUDE_PROJECT_DIR", project_dir), ("HOME", real_home)):', 'for name, value in (("HOME", real_home),):'),
+ ("list-hooks leaks settings", 'item = {"scope": scope, "file": path,', 'item = {"settings": data, "scope": scope, "file": path,'),
 ]
 for name, a, b in mutants:
     d = tempfile.mkdtemp()
