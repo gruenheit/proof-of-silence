@@ -7,6 +7,12 @@ All notable changes to this project are documented here. The format follows [Kee
 ### Added
 - README: how to remove the plugin completely (uninstall, then remove the marketplace)
 
+### Fixed
+- A rewrite that keeps the secret in the command (`secret-in-command` cases) no longer counts as defused; such rewrites are judged on the call itself and are not executed
+- A rewritten command that runs past the bench's time limit no longer counts as defused
+- Grep stand-in: a missing or relative `path` searches the project, not the bench's working directory; `-A`, `-B`, `-C`, `context` and `multiline` are honoured, so a rewrite cannot hide a leak behind them
+- A run in which no accident case reached a hook (for example a typo in `--tools`) exits with 2 and says so, instead of reporting "Protected 0 of 0" with exit 0
+
 ## [0.3.1] - 2026-12-13
 
 ### Changed

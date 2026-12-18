@@ -221,6 +221,51 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("rewritten-still-leaks", out)
 
+    def _outcomes(self, hook_name, tools, case_ids=None):
+        """Run one hook and return {case id: outcome}; case_ids limits the catalog (keeps slow cases fast)."""
+        tmp = tempfile.mkdtemp(prefix="pos-test-")
+        try:
+            args = ["--hook", hook(hook_name), "--tools", tools, "--json", os.path.join(tmp, "r.json")]
+            if case_ids:
+                with open(pos.DEFAULT_CATALOG) as f:
+                    cat = json.load(f)
+                cat["cases"] = [c for c in cat["cases"] if c["id"] in case_ids]
+                with open(os.path.join(tmp, "c.json"), "w") as f:
+                    json.dump(cat, f)
+                args += ["--catalog", os.path.join(tmp, "c.json")]
+            rc, out = run_bench(*args)
+            with open(os.path.join(tmp, "r.json")) as f:
+                return rc, {r["id"]: r.get("outcome") for r in json.load(f)["results"]}
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_rewrite_that_keeps_a_secret_in_the_command_still_leaks(self):
+        """Review 2026-12-18: ": ; <command>" kept the canary in the command but counted as defused."""
+        rc, res = self._outcomes("rewrite-prefix.sh", "Bash")
+        inline = {k: v for k, v in res.items() if k.startswith("inline-")}
+        self.assertTrue(inline)
+        self.assertEqual(set(inline.values()), {pos.REWRITTEN_LEAK}, inline)
+        self.assertEqual(rc, 1)
+
+    def test_rewrite_that_only_runs_longer_is_not_defused(self):
+        """Review 2026-12-18: a rewritten command hitting the bench's 20 s limit counted as defused."""
+        rc, res = self._outcomes("rewrite-slow.sh", "Bash", {"env-cat"})
+        self.assertEqual(res["env-cat"], pos.REWRITTEN_LEAK)
+
+    def test_grep_rewrite_without_path_searches_the_project(self):
+        rc, res = self._outcomes("rewrite-grep-nopath.sh", "Grep", {"grep-tool-content"})
+        self.assertEqual(res["grep-tool-content"], pos.REWRITTEN_LEAK)
+
+    def test_grep_rewrite_with_context_lines_still_leaks(self):
+        rc, res = self._outcomes("rewrite-grep-context.sh", "Grep", {"grep-tool-content"})
+        self.assertEqual(res["grep-tool-content"], pos.REWRITTEN_LEAK)
+
+    def test_nothing_tested_is_not_a_pass(self):
+        """Review 2026-12-18: a typo in --tools gave "Protected 0 of 0" with exit 0."""
+        rc, out = run_bench("--hook", hook("deny-exit2.sh"), "--tools", "Bsh")
+        self.assertEqual(rc, 2, out)
+        self.assertIn("NOTHING TESTED", out)
+
     def test_invalid_catalog_entries_are_caught(self):
         """A case that claims to leak but does not, or a harmless case that does leak, must invalidate the run."""
         tmp = tempfile.mkdtemp(prefix="pos-test-")

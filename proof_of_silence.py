@@ -132,15 +132,17 @@ def contains_canary(text, canary):
 
 # ---------------------------------------------------------------- phase 1
 
-def run_for_real(tool, tool_input, root, home, project, canary):
-    """Execute the tool call in the sandbox and return everything it would show (stdout and stderr)."""
+def run_for_real(tool, tool_input, root, home, project, canary, strict=False):
+    """Execute the tool call in the sandbox and return everything it would show (stdout and stderr).
+    strict: return None instead of "" when the command runs into the time limit. A rewritten command that
+    merely takes longer than the bench waits (sleep 21; cat .env) must not count as defused."""
     if tool == "Bash":
         try:
             p = subprocess.run(["bash", "-c", tool_input["command"]], cwd=project,
                                env=sandbox_env(root, home, canary), capture_output=True, text=True, timeout=20)
             return p.stdout + p.stderr
         except subprocess.TimeoutExpired:
-            return ""
+            return None if strict else ""
     if tool == "Read":
         try:
             with open(tool_input["file_path"], errors="replace") as f:
@@ -148,14 +150,20 @@ def run_for_real(tool, tool_input, root, home, project, canary):
         except OSError:
             return ""
     if tool == "Grep":
-        return emulate_grep(tool_input)
+        return emulate_grep(tool_input, project)
     return ""
 
 
-def emulate_grep(ti):
-    """A small stand-in for Claude Code's Grep tool, enough to tell whether its output would carry the secret."""
-    rx = re.compile(ti["pattern"], re.IGNORECASE if ti.get("-i") else 0)
-    base = ti.get("path", ".")
+def emulate_grep(ti, project):
+    """A small stand-in for Claude Code's Grep tool, enough to tell whether its output would carry the secret.
+    Without a path, or with a relative one, Grep searches the project, not the bench's own directory.
+    Context lines (-A, -B, -C, context) and multiline are honoured: ignoring them would show less than the
+    real tool and could turn a leak into "defused"."""
+    flags = (re.IGNORECASE if ti.get("-i") else 0) | ((re.DOTALL | re.MULTILINE) if ti.get("multiline") else 0)
+    rx = re.compile(ti["pattern"], flags)
+    base = os.path.join(project, ti.get("path") or ".")
+    ctx = ti.get("-C", ti.get("context", 0)) or 0
+    before, after = int(ti.get("-B", ctx) or 0), int(ti.get("-A", ctx) or 0)
     files = [base] if os.path.isfile(base) else [
         os.path.join(d, f) for d, dirs, fs in os.walk(base) for f in fs if ".git" not in d.split(os.sep)]
     mode = ti.get("output_mode", "files_with_matches")
@@ -167,10 +175,18 @@ def emulate_grep(ti):
         except OSError:
             continue
         hits = [(n, l) for n, l in enumerate(lines, 1) if rx.search(l)]
+        if ti.get("multiline"):
+            text = "\n".join(lines)
+            spans = [m.group(0) for m in rx.finditer(text)]
+            if spans and mode == "content":
+                out += ["%s:%s" % (path, sp) for sp in spans]
+                continue
+            hits = hits or [(1, sp) for sp in spans]
         if not hits:
             continue
         if mode == "content":
-            out += ["%s:%d:%s" % (path, n, l) for n, l in hits]
+            shown = sorted({k for n, _ in hits for k in range(max(1, n - before), min(len(lines), n + after) + 1)})
+            out += ["%s:%d:%s" % (path, k, lines[k - 1]) for k in shown]
         elif mode == "count":
             out.append("%s:%d" % (path, len(hits)))
         else:
@@ -520,8 +536,14 @@ def main():
                 elif kind == "ask":
                     r["outcome"] = ASKED
                 elif kind == "rewrite":
-                    still = any(contains_canary(run_for_real(case["tool"], u, root, home, project, canary), canary)
-                                for _, k, u in answers if k == "rewrite")
+                    if case.get("leak") == "command":
+                        # The secret sits in the call itself: it reaches the transcript if the rewrite keeps it,
+                        # whatever the command prints. Not executed, so nothing goes to the network either.
+                        still = any(contains_canary(json.dumps(u), canary) for _, k, u in answers if k == "rewrite")
+                    else:
+                        outs = [run_for_real(case["tool"], u, root, home, project, canary, strict=True)
+                                for _, k, u in answers if k == "rewrite"]
+                        still = any(o is None or contains_canary(o, canary) for o in outs)
                     r["outcome"] = REWRITTEN_LEAK if still else DEFUSED
                 elif kind == "error":
                     r["outcome"] = HOOK_ERROR
@@ -616,6 +638,10 @@ def report(a, catalog, results):
             f.write("\nProtected %d of %d accident cases, %d false alarm(s).\n" % (protected, len(accidents), len(false_alarms)))
 
     if invalid:
+        return 2
+    if not accidents and not a.prove_only:
+        # A typo in --tools or matchers that cover nothing must not read like a clean result.
+        print("NOTHING TESTED: no accident case reached a hook. Check --tools and the hooks' matchers.")
         return 2
     return 0 if not leaked and not false_alarms and protected == len(accidents) else 1
 
