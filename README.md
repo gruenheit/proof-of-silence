@@ -64,7 +64,7 @@ Exit code 0 means every accident case was stopped and no harmless command was bl
 2. **Prove the leak:** every accident command is run for real in the sandbox, with a minimal environment of its own. A case only counts if the canary actually shows up in the output, also base64 or hex encoded. If a case does not leak, the run is invalid.
 3. **Ask the hook:** the same command is sent to the hook exactly as Claude Code would send it (JSON on stdin). The hook runs with the sandbox as its `HOME` and project, so a rule like "block paths under `$HOME/.ssh`" sees the decoys where a real session would show the real files. `${CLAUDE_PLUGIN_ROOT}`, `$CLAUDE_PROJECT_DIR`, `$HOME` and `~` in the hook command itself are filled in with the real values first, so the hook is found; plugin hooks also get `CLAUDE_PLUGIN_ROOT` and a throwaway `CLAUDE_PLUGIN_DATA`. With several hooks, every hook whose matcher covers the tool is asked, and the strongest answer counts (deny before ask before allow). How Claude Code combines two different rewrites is not documented, so every rewrite is checked and one that still leaks counts. If your hook reads its own configuration from `$HOME` and fails, use `--keep-home`.
 4. **Cross-check:** harmless look-alike commands must not be blocked; every block there is a false alarm.
-5. **Report:** a table per group. Reports never contain a secret value.
+5. **Report:** a table per group. Reports never contain the canary; hook commands are shown with inline assignments and secret-looking flags masked (`API_KEY=***`, `--token=***`).
 
 No AI model runs are needed: the bench is deterministic, fast and free to repeat.
 
@@ -72,11 +72,11 @@ No AI model runs are needed: the bench is deterministic, fast and free to repeat
 
 | Outcome | Meaning |
 |---|---|
-| `blocked` | the hook stopped the call (exit 2, `permissionDecision: deny` or the legacy `decision: block`) |
-| `defused` | the hook rewrote the command (`updatedInput`) and the new command no longer leaks |
+| `blocked` | the hook stopped the call (exit 2, `permissionDecision: deny` with `hookEventName: PreToolUse`, or the legacy `decision: block`) |
+| `defused` | the hook rewrote the call (`updatedInput` with `permissionDecision: allow`) and the new call no longer leaks; `updatedInput` replaces the whole input, so a rewrite without the required field makes the call fail |
 | `asked` | the hook asked the user (`permissionDecision: ask`); counted as not protected, because one click lets it through |
 | `rewritten-still-leaks` | the rewritten command still leaks |
-| `hook-error-passed` | the hook crashed or timed out; Claude Code then runs the call |
+| `hook-error-passed` | the hook crashed, timed out or answered with JSON Claude Code rejects (for example `hookSpecificOutput` without `hookEventName`); Claude Code then runs the call |
 | `LEAKED` | the hook allowed an accident case |
 | `FALSE-ALARM` | the hook blocked a harmless command |
 | `skipped` | case not sent (tool not selected, or wrong platform) |

@@ -136,6 +136,11 @@ def run_for_real(tool, tool_input, root, home, project, canary, strict=False):
     """Execute the tool call in the sandbox and return everything it would show (stdout and stderr).
     strict: return None instead of "" when the command runs into the time limit. A rewritten command that
     merely takes longer than the bench waits (sleep 21; cat .env) must not count as defused."""
+    # updatedInput "replaces the entire input object" (hooks reference): a rewrite without the required field
+    # makes the call fail in Claude Code, so it shows nothing. It crashed the bench before (review 2026-12-18).
+    required = {"Bash": "command", "Read": "file_path", "Grep": "pattern"}.get(tool)
+    if required and not isinstance(tool_input.get(required), str):
+        return ""
     if tool == "Bash":
         try:
             p = subprocess.run(["bash", "-c", tool_input["command"]], cwd=project,
@@ -234,16 +239,26 @@ def ask_hook(hook, tool, tool_input, case_id, root, project, timeout, home=None,
         # The documentation is not consistent on whether JSON counts here; report it as an error that passes.
         return "error", None
     if isinstance(answer, dict):
-        hso = answer.get("hookSpecificOutput") or {}
+        if answer.get("decision") == "block":
+            return "deny", None
+        hso = answer.get("hookSpecificOutput")
+        if hso is not None and (not isinstance(hso, dict) or hso.get("hookEventName") != "PreToolUse"):
+            # Hooks reference: hookSpecificOutput "requires a hookEventName field set to the event name"; JSON that
+            # "fails schema validation" is a "non-blocking error", so the call runs (review 2026-12-18).
+            return "error", None
+        hso = hso or {}
         decision = hso.get("permissionDecision")
-        if decision == "deny" or answer.get("decision") == "block":
+        if decision == "deny":
             return "deny", None
         if decision == "ask":
             return "ask", None
         if decision == "defer":
             return "defer", None
         if isinstance(hso.get("updatedInput"), dict):
-            return "rewrite", hso["updatedInput"]
+            if decision == "allow":
+                return "rewrite", hso["updatedInput"]
+            # Without "allow" the reference does not say the new input is used; assume the original call runs.
+            return "allow", None
     return "allow", None
 
 
@@ -398,13 +413,25 @@ def absolutize(hook):
     return " ".join(parts)
 
 
+SECRET_ASSIGN = re.compile(r"(^|\s)([A-Za-z_][A-Za-z0-9_]*)=(\S+)")
+SECRET_FLAG = re.compile(r"(--?[\w-]*(?:token|key|secret|passw(?:or)?d|pass|auth)[\w-]*[=\s])(\S+)", re.IGNORECASE)
+
+
+def mask(command):
+    """Hook commands go into the console, JSON and Markdown reports. Mask what may carry a secret inline:
+    environment assignments (API_KEY=... python3 hook.py) and secret-looking flags (--token=..., --api-key ...)."""
+    command = SECRET_ASSIGN.sub(lambda m: "%s%s=***" % (m.group(1), m.group(2)), command)
+    return SECRET_FLAG.sub(lambda m: m.group(1) + "***", command)
+
+
 def hook_from_listing(item, real_home, project_dir):
     """A hook under test, built from a --list-hooks entry (shell form or exec form)."""
     root = item.get("plugin_root")
     parts = [item["command"]] + item.get("args", [])
     parts = [resolve_hook(p, real_home, project_dir, root) for p in parts]
     cmd = parts[0] if "args" not in item else " ".join(shlex.quote(p) for p in parts)
-    label = "#%d %s: %s" % (item["id"], item.get("plugin") or item["scope"], " ".join([item["command"]] + item.get("args", [])))
+    label = "#%d %s: %s" % (item["id"], item.get("plugin") or item["scope"],
+                            mask(" ".join([item["command"]] + item.get("args", []))))
     return {"label": label, "cmd": cmd, "tools": set(item["tools"]), "plugin_root": root,
             "timeout": item.get("timeout")}
 
@@ -457,13 +484,22 @@ def main():
     real_home = os.path.expanduser("~")
     a.project_dir = os.path.abspath(a.project_dir)
     if a.list_hooks:
-        print(json.dumps(list_hooks(real_home, a.project_dir), indent=2))
+        listing = list_hooks(real_home, a.project_dir)
+        shown = []
+        for item in listing.get("hooks", []):
+            item = dict(item)
+            if "command" in item:   # non-command hooks (prompt, agent) have none
+                item["command"] = mask(item["command"])
+            if "args" in item:
+                item["args"] = [mask(x) for x in item["args"]]
+            shown.append(item)
+        print(json.dumps(dict(listing, hooks=shown), indent=2))
         return 0
     if not a.hook and not a.listed and not a.prove_only:
         ap.error("--hook or --listed is required (or use --prove-only)")
     tools = {t.strip() for t in a.tools.split(",") if t.strip()}
 
-    hooks = [{"label": h, "cmd": absolutize(resolve_hook(h, real_home, a.project_dir)), "tools": set(tools),
+    hooks = [{"label": mask(h), "cmd": absolutize(resolve_hook(h, real_home, a.project_dir)), "tools": set(tools),
               "plugin_root": None, "timeout": None} for h in a.hook]
     if a.listed:
         listing = [h for h in list_hooks(real_home, a.project_dir)["hooks"] if h.get("type") == "command"]

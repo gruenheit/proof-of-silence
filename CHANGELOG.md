@@ -12,6 +12,12 @@ All notable changes to this project are documented here. The format follows [Kee
 - A rewritten command that runs past the bench's time limit no longer counts as defused
 - Grep stand-in: a missing or relative `path` searches the project, not the bench's working directory; `-A`, `-B`, `-C`, `context` and `multiline` are honoured, so a rewrite cannot hide a leak behind them
 - A run in which no accident case reached a hook (for example a typo in `--tools`) exits with 2 and says so, instead of reporting "Protected 0 of 0" with exit 0
+- `hookSpecificOutput` without `hookEventName: PreToolUse` counts as a hook error that lets the call through, as the hooks reference says ("requires a hookEventName field"; schema failures are non-blocking errors)
+- `updatedInput` without `permissionDecision: allow` is no longer counted as a rewrite: the reference does not say it is used
+- An `updatedInput` without the tool's required field no longer crashes the bench (the input is replaced as a whole, so the call fails); neither does a `hookSpecificOutput` that is not an object
+
+### Security
+- Hook commands in the console, `--list-hooks`, JSON and Markdown reports are masked: `NAME=value` assignments and flags such as `--token`, `--api-key`, `--password`
 
 ## [0.3.1] - 2026-12-13
 

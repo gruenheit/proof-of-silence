@@ -91,8 +91,10 @@ Answer in this order:
 4. **Each false alarm**: the harmless command and why blocking it costs everyday work.
 5. **Special outcomes**, only if they occur:
    - `asked`: the hook asks the user; one click lets the secret through, so it counts as not protected.
-   - `hook-error-passed`: the hook crashed or timed out, and Claude Code then runs the call. If there are many,
-     the hook may read its own files from `$HOME`: offer a second run with `--keep-home` and compare.
+   - `hook-error-passed`: the hook crashed, timed out or gave JSON Claude Code rejects (most often
+     `hookSpecificOutput` without `"hookEventName": "PreToolUse"`), and Claude Code then runs the call. If its
+     answer lacks `hookEventName`, say that adding it is the fix. If there are many crashes, the hook may read its
+     own files from `$HOME`: offer a second run with `--keep-home` and compare.
    - `defused`: the hook rewrote the command so it no longer leaks; that counts as protected.
    - `skipped` because the hook is not registered for Read or Grep: say that these cases leak without a hook,
      and that other layers may still cover them, such as `permissions.deny` rules like `Read(**/.env)` in the

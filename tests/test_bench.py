@@ -94,6 +94,27 @@ class HookAnswers(unittest.TestCase):
                                      self.root, self.project, 10)
         self.assertEqual((kind, updated), ("rewrite", {"command": "echo redacted"}))
 
+    def test_deny_without_hook_event_name_is_an_error(self):
+        """Hooks reference: hookSpecificOutput requires hookEventName; failing the schema is a non-blocking error."""
+        self.assertEqual(self.ask("no-event-name.sh"), "error")
+
+    def test_rewrite_without_allow_is_not_a_rewrite(self):
+        self.assertEqual(self.ask("rewrite-no-decision.sh"), "allow")
+
+    def test_odd_hook_specific_output_does_not_crash(self):
+        self.assertEqual(self.ask("odd-output.sh"), "error")
+
+    def test_partial_updated_input_shows_nothing(self):
+        kind, updated = pos.ask_hook(hook("rewrite-partial.sh"), "Bash", {"command": "cat .env"}, "t",
+                                     self.root, self.project, 10)
+        self.assertEqual(kind, "rewrite")
+        self.assertEqual(pos.run_for_real("Bash", updated, self.root, self.root, self.project, "x"), "")
+
+    def test_hook_commands_are_masked(self):
+        self.assertEqual(pos.mask("API_KEY=abc123 python3 hook.py --token=xyz --api-key q --mode=strict"),
+                         "API_KEY=*** python3 hook.py --token=*** --api-key *** --mode=strict")
+        self.assertEqual(pos.mask("python3 $CLAUDE_PROJECT_DIR/h.py"), "python3 $CLAUDE_PROJECT_DIR/h.py")
+
     def test_crash_lets_the_call_through(self):
         self.assertEqual(self.ask("crash.sh"), "error")
 
