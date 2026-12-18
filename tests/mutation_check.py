@@ -8,12 +8,17 @@ import os, shutil, subprocess, sys, tempfile
 src = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 missed = 0
 mutants = [
- ("JSON deny ignored", 'if decision == "deny" or answer.get("decision") == "block":', 'if answer.get("decision") == "block":'),
+ ("JSON deny ignored", 'if decision == "deny":\n            return "deny", None', 'if False:\n            return "deny", None'),
  ("base64 not detected", "    for run in B64_RUN.findall(text):", "    for run in []:"),
  ("hex not detected", "    for run in HEX_RUN.findall(text):", "    for run in []:"),
  ("real environment passed on", '    return {\n        "PATH"', '    return {**os.environ,\n        "PATH"'),
  ("ask counted as block", 'if decision == "ask":\n            return "ask", None', 'if decision == "ask":\n            return "deny", None'),
- ("crash counted as block", 'return "error", None', 'return "deny", None'),
+ ("crash counted as block", 'not consistent on whether JSON counts here; report it as an error that passes.\n        return "error", None',
+  'not consistent on whether JSON counts here; report it as an error that passes.\n        return "deny", None'),
+ ("missing hookEventName = block", 'hso.get("hookEventName") != "PreToolUse"):', 'False):'),
+ ("slow rewrite counts as defused", 'still = any(o is None or contains_canary(o, canary) for o in outs)', 'still = any(o is not None and contains_canary(o, canary) for o in outs)'),
+ ("secret kept in rewritten command", 'still = any(contains_canary(json.dumps(u), canary) for _, k, u in answers if k == "rewrite")', 'still = False'),
+ ("nothing tested passes", '    if not accidents and not a.prove_only:', '    if False:'),
  ("rewrite not re-checked", "r[\"outcome\"] = REWRITTEN_LEAK if still else DEFUSED", "r[\"outcome\"] = DEFUSED"),
  ("input with secret in report", '            ti = fill(case["input"], mapping)\n', '            ti = fill(case["input"], mapping)\n            r["input"] = ti\n'),
  ("phase 1 validation off", '    return 2 if invalid else 0', '    return 0'),

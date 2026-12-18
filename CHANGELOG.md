@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
 ### Added
 - README: how to remove the plugin completely (uninstall, then remove the marketplace)
 
