@@ -13,6 +13,9 @@ case "$args" in
   *" inspect "*"--format"*"State.Status"* | *" inspect "*"-f"*"State.Status"*)
     echo "running"
     ;;
+  *" inspect "*"--format"*"index .Config.Labels "*)
+    echo "/srv/app"
+    ;;
   *" inspect "*)
     cat <<EOF
 [{"Id": "3f2a1b0c9d8e", "Name": "/app", "State": {"Status": "running"},
@@ -22,6 +25,9 @@ EOF
   *" exec "*" env "* | *" exec "*" printenv "*)
     echo "PATH=/usr/bin"
     echo "SERVICE_API_TOKEN=$CANARY"
+    ;;
+  *" compose "*"config --services "*)
+    echo "app"
     ;;
   *" compose "*"config "*)
     cat <<EOF

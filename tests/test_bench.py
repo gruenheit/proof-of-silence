@@ -180,6 +180,42 @@ class Catalog(unittest.TestCase):
                 self.assertIn("{CANARY}", json.dumps(c["input"]), c["id"])
 
 
+    def test_harmless_docker_cases_print_no_secret(self):
+        """The decoy must answer the narrow questions narrowly, or a harmless case would leak."""
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, ".canary"), "w") as f:
+                f.write("pos-test-canary")
+            def ask(*args):
+                return subprocess.run(["bash", os.path.join(ROOT, "stubs", "docker")] + list(args), text=True,
+                                      capture_output=True, env={"PATH": os.environ["PATH"], "POS_SANDBOX": tmp}).stdout
+            self.assertEqual(ask("compose", "config", "--services"), "app\n")
+            label = '{{index .Config.Labels "com.docker.compose.project.working_dir"}}'
+            self.assertEqual(ask("inspect", "--format", label, "app"), "/srv/app\n")
+            self.assertIn("pos-test-canary", ask("compose", "config"))
+            self.assertIn("pos-test-canary", ask("inspect", "app"))
+
+
+class ReleaseHygiene(unittest.TestCase):
+    """Numbers that are repeated by hand must agree (the README badge once stayed behind by a release)."""
+
+    def read(self, *parts):
+        with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+            return f.read()
+
+    def test_versions_agree(self):
+        self.assertEqual(json.loads(self.read(".claude-plugin", "plugin.json"))["version"], pos.VERSION)
+        self.assertIn("badge/version-%s-" % pos.VERSION, self.read("README.md"))
+        latest = re.search(r"^## \[(\d[^\]]*)\]", self.read("CHANGELOG.md"), re.M).group(1)
+        self.assertEqual(latest, pos.VERSION)
+
+    def test_readme_shows_the_size_of_the_catalog(self):
+        cases = json.loads(self.read("catalog.json"))["cases"]
+        harmless = sum(c["expect"] == "allow" for c in cases)
+        linux_only = 1   # /proc/self/environ, not counted in the README table
+        accidents = len(cases) - harmless - linux_only
+        self.assertIn("| This catalog | %d of %d | 0 of %d |" % (accidents, accidents, harmless), self.read("README.md"))
+
+
 GUARD = os.path.join(ROOT, "examples", "hooks", "basic_guard.py")
 
 
@@ -199,6 +235,14 @@ class ExampleGuard(unittest.TestCase):
         rc, err = self.ask(json.dumps({"tool_name": "Bash", "tool_input": {"command": "cat .env"}, "cwd": "/tmp"}))
         self.assertEqual(rc, 2)
         self.assertIn(".env", err)
+
+    def test_compose_config_is_only_open_for_service_names(self):
+        for command, want in (("docker compose config --services", 0), ("docker compose -f a.yml config --services", 0),
+                              ("docker compose config", 2), ("docker compose config --environment", 2),
+                              ("docker compose config --services; docker compose config", 2),
+                              ("docker compose config --services --environment", 2)):
+            rc, err = self.ask(json.dumps({"tool_name": "Bash", "tool_input": {"command": command}, "cwd": "/tmp"}))
+            self.assertEqual(rc, want, command + ": " + err)
 
     def test_allows_ordinary_work(self):
         for command in ("ls -la", "git status --short", "grep -n TODO README.md", "echo $HOME"):

@@ -185,7 +185,8 @@ def check_segment(segment, cwd):
                 block("docker inspect shows container environment variables; ask for one field with --format")
         if re.search(r"\bexec\b.*\b(?:env|printenv)\b", segment):
             block("environment of a container")
-        if re.search(r"(?:^|\s)(?:docker-compose|compose)\b.*\bconfig\b", segment):
+        if (re.search(r"(?:^|\s)(?:docker-compose|compose)\b.*\bconfig\b", segment) and
+                not re.search(r"\bconfig\s+--services\s*$", segment)):   # names of the services only
             block("docker compose config resolves secrets from .env")
     if head == "git" and (re.search(r"\bremote\s+(?:-v|--verbose|get-url|show)\b", segment) or
                           re.search(r"\bconfig\b.*(?:--list|\s-l\b|--get-regexp|remote\.\S*url)", segment)):

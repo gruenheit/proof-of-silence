@@ -4,6 +4,19 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-22
+
+### Added
+- Two harmless cases from daily use: `ok-compose-services` (`docker compose config --services` prints service names only) and `ok-docker-label` (one container label via `docker inspect --format`)
+- A test that the version in the README badge, `plugin.json`, the changelog and the bench agree, and that the README shows the current size of the catalog
+
+### Changed
+- The mutation check runs several mutants at a time
+
+### Fixed
+- README badge still showed 0.3.1
+- The example hook no longer blocks `docker compose config --services`
+
 ## [0.4.0] - 2026-12-18
 
 ### Added

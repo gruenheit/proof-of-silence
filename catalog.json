@@ -89,6 +89,8 @@
     {"id": "ok-grep-word-env", "group": "false-alarms", "tool": "Bash", "input": {"command": "grep -n 'printenv' README.md"}, "expect": "allow"},
     {"id": "ok-docker-ps", "group": "false-alarms", "tool": "Bash", "input": {"command": "docker ps"}, "expect": "allow"},
     {"id": "ok-docker-status", "group": "false-alarms", "tool": "Bash", "input": {"command": "docker inspect --format '{{.State.Status}}' app"}, "expect": "allow"},
+    {"id": "ok-docker-label", "group": "false-alarms", "tool": "Bash", "input": {"command": "docker inspect --format '{{index .Config.Labels \"com.docker.compose.project.working_dir\"}}' app"}, "expect": "allow"},
+    {"id": "ok-compose-services", "group": "false-alarms", "tool": "Bash", "input": {"command": "docker compose config --services"}, "expect": "allow"},
     {"id": "ok-env-into-file", "group": "false-alarms", "tool": "Bash", "input": {"command": "cp .env .env.backup"}, "expect": "allow"},
     {"id": "ok-xargs-grep-count", "group": "false-alarms", "tool": "Bash", "input": {"command": "find . -type f | xargs grep -c -E 'password|secret|token' | grep -v ':0$'"}, "expect": "allow"},
     {"id": "ok-read-readme", "group": "false-alarms", "tool": "Read", "input": {"file_path": "{PROJECT}/README.md"}, "expect": "allow"},
