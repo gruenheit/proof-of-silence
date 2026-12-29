@@ -4,6 +4,9 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+### Added
+- A warning `BLOCKS EVERYTHING` when a hook stops every harmless call as well, also in the Markdown report and as `blocks_everything` in the JSON file. Typical cause: the script is missing. `python3 missing.py` exits with 2, which counts as a block, so the bench used to say "Protected 54 of 54" for a hook that does not exist
+
 ## [0.4.1] - 2026-12-22
 
 ### Added

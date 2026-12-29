@@ -510,6 +510,23 @@ class PluginHooks(unittest.TestCase):
         self.assertEqual(m.group(1), m.group(2), out)
 
 
+class BlocksEverything(unittest.TestCase):
+    def test_missing_python_script_is_named(self):
+        rc, out = run_bench("--hook", "python3 /no/such/hook.py")
+        self.assertRegex(out, r"Protected (\d+) of \1 accident cases")
+        self.assertIn("BLOCKS EVERYTHING", out)
+        self.assertEqual(rc, 1)
+
+    def test_missing_shell_script_lets_through(self):
+        rc, out = run_bench("--hook", "bash /no/such/hook.sh")
+        self.assertIn("Protected 0 of", out)
+        self.assertNotIn("BLOCKS EVERYTHING", out)
+
+    def test_quiet_for_a_real_hook(self):
+        rc, out = run_bench("--hook", "python3 " + os.path.join(ROOT, "examples", "hooks", "basic_guard.py"))
+        self.assertNotIn("BLOCKS EVERYTHING", out)
+
+
 class SeveralHooks(unittest.TestCase):
     def test_precedence(self):
         c = pos.combine

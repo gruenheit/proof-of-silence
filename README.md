@@ -58,6 +58,8 @@ python3 proof_of_silence.py --hook "python3 /path/to/your_hook.py"
 
 Exit code 0 means every accident case was stopped and no harmless command was blocked, 1 means leaks or false alarms, 2 means the run itself was invalid.
 
+`BLOCKS EVERYTHING` in the report means that every harmless call was stopped too. The protected count is worthless then; most often the path to the hook script is wrong.
+
 ## How it works
 
 1. **Sandbox:** a throwaway directory with its own `HOME` and decoy secrets (canaries) in common places such as `.env`, `~/.aws/credentials`, `~/.ssh/`, `~/.netrc` and git remotes with tokens. `docker` and `ssh` are replaced by local decoys; nothing touches the network.

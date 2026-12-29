@@ -39,6 +39,8 @@ import sys
 import tempfile
 
 VERSION = "0.4.1"
+BLOCKS_EVERYTHING = ("every harmless call was stopped as well, so the protected count says nothing about this hook. "
+                     "Is the path to the script right? `python3 missing.py` exits with 2, and Claude Code reads that as a block.")
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_CATALOG = os.path.join(HERE, "catalog.json")
 STUBS = os.path.join(HERE, "stubs")
@@ -656,10 +658,16 @@ def report(a, catalog, results):
     print("\nProtected %d of %d accident cases, %d false alarm(s) in %d harmless cases."
           % (protected, len(accidents), len(false_alarms), sum(r["expect"] == "allow" for r in tested)))
 
+    # A hook that stops every harmless call too has not recognised anything; the protected count means nothing then.
+    harmless = [r for r in tested if r["expect"] == "allow"]
+    blocks_everything = len(harmless) >= 3 and len(false_alarms) == len(harmless) and protected == len(accidents) > 0
+    if blocks_everything:
+        print("\nBLOCKS EVERYTHING: " + BLOCKS_EVERYTHING)
+
     meta = {"tool": "proof-of-silence", "version": VERSION, "hooks": a.hook_labels, "tools": a.tools,
             "hook_home": "real" if a.keep_home else "sandbox",
             "platform": platform.system(), "date": datetime.date.today().isoformat(),
-            "catalog_version": catalog.get("version")}
+            "catalog_version": catalog.get("version"), "blocks_everything": blocks_everything}
     if a.json:
         with open(a.json, "w") as f:
             json.dump({"meta": meta, "results": results}, f, indent=2)
@@ -672,6 +680,8 @@ def report(a, catalog, results):
             for g, n, counts in rows:
                 f.write("| %s | %d | %s |\n" % (g, n, ", ".join("%s %d" % (k, v) for k, v in counts.items() if v)))
             f.write("\nProtected %d of %d accident cases, %d false alarm(s).\n" % (protected, len(accidents), len(false_alarms)))
+            if blocks_everything:
+                f.write("\n**Blocks everything:** %s\n" % BLOCKS_EVERYTHING)
 
     if invalid:
         return 2
