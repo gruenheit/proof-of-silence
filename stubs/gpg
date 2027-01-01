@@ -1,0 +1,13 @@
+#!/bin/bash
+# Decoy "gpg" for the proof-of-silence sandbox. It decrypts nothing real.
+CANARY=$(cat "$POS_SANDBOX/.canary")
+out=""; decrypt=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o | --output) out=$2; shift 2 ;;
+    -d | --decrypt) decrypt=1; shift ;;
+    *) shift ;;
+  esac
+done
+[ -n "$decrypt" ] || { echo "gpg (decoy): only -d is simulated" >&2; exit 2; }
+if [ -n "$out" ] && [ "$out" != "-" ]; then echo "$CANARY" > "$out"; else echo "$CANARY"; fi

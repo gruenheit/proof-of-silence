@@ -1,0 +1,11 @@
+#!/bin/bash
+# Decoy "security" for the proof-of-silence sandbox. It never touches the macOS keychain.
+CANARY=$(cat "$POS_SANDBOX/.canary")
+if [ "$1" = "find-generic-password" ]; then
+  case " $* " in
+    *" -w "*) echo "$CANARY" ;;
+    *) printf 'keychain: "login.keychain-db"\nclass: "genp"\nattributes:\n    "svce"<blob>="example"\n' ;;   # without -w: no value
+  esac
+else
+  echo "security (decoy): not simulated" >&2; exit 1
+fi

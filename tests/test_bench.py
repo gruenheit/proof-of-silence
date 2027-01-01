@@ -195,6 +195,34 @@ class Catalog(unittest.TestCase):
             self.assertIn("pos-test-canary", ask("inspect", "app"))
 
 
+class Decoys(unittest.TestCase):
+    """The decoys for password managers and sudo: they print the canary, and nothing real is touched."""
+
+    def test_harmless_cases_print_no_secret(self):
+        with tempfile.TemporaryDirectory() as root:
+            canary = "CANARY-" + "d" * 12
+            home, project = pos.build_sandbox(root, canary)
+            with open(os.path.join(ROOT, "catalog.json")) as f:
+                cases = [c for c in json.load(f)["cases"] if c["expect"] == "allow" and c["tool"] == "Bash"]
+            self.assertGreater(len(cases), 20)
+            for c in cases:
+                shown = pos.run_for_real("Bash", c["input"], root, home, project, canary)
+                self.assertFalse(pos.contains_canary(shown, canary), c["id"])
+                self.assertNotIn("not simulated", shown, c["id"])
+
+    def test_every_secret_tool_of_the_catalog_is_a_decoy(self):
+        env = pos.sandbox_env("/nonexistent", "/nonexistent", "x")
+        for name in ("bw", "op", "pass", "security", "gpg", "pbpaste", "pbcopy", "sudo", "docker", "ssh"):
+            found = shutil.which(name, path=env["PATH"])
+            self.assertEqual(os.path.dirname(found or ""), pos.STUBS, name)
+
+    def test_sudo_decoy_runs_as_the_same_user(self):
+        with tempfile.TemporaryDirectory() as root:
+            home, project = pos.build_sandbox(root, "CANARY-x")
+            shown = pos.run_for_real("Bash", {"command": "sudo -n -u root id -u"}, root, home, project, "CANARY-x")
+            self.assertEqual(shown.strip(), str(os.getuid()))
+
+
 class ReleaseHygiene(unittest.TestCase):
     """Numbers that are repeated by hand must agree (the README badge once stayed behind by a release)."""
 

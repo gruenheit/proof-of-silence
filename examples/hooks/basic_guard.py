@@ -30,7 +30,7 @@ SECRET_FILE = re.compile(
     r"|(?:^|/)id_(?:rsa|ed25519|ecdsa|dsa)$"            # ssh private keys
     r"|(?:^|/)\.aws/credentials$|(?:^|/)\.netrc$|(?:^|/)\.npmrc$|(?:^|/)\.pgpass$"
     r"|(?:^|/)\.docker/config\.json$|(?:^|/)\.kube/config$|(?:^|/)\.config/gh/hosts\.ya?ml$"
-    r"|(?:^|/)\.git-credentials$|(?:^|/)\.git/config$"
+    r"|(?:^|/)\.git-credentials$|(?:^|/)\.git/config$|(?:^|/)\.(?:zsh|bash)_history$"
     r"|(?:^|/)[\w.-]*(?:secret|credential|passwd|token)[\w.-]*\.(?:ya?ml|json|ini|conf|toml|txt|env)$"
 )
 HARMLESS_FILE = re.compile(r"\.(?:example|sample|template|dist)$")
@@ -57,6 +57,21 @@ SHOWS_ARGUMENT = {"ls", "cat", "head", "tail", "less", "more", "find", "stat", "
 PATH_NAME = re.compile(r"_(?:PATH|DIR|FILE|HOME|ROOT|NAME)$")   # TOKEN_FILE holds a path, not a secret
 COUNTERS = {"wc", "shasum", "sha1sum", "sha256sum", "md5", "md5sum", "cksum"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
+
+# --- Password managers, keychain, clipboard -----------------------------------------------------
+
+# The other way round: list what shows no value, block everything else. A list of bad subcommands misses
+# `bw unlock --raw` and fails as soon as an option stands in front (`bw --pretty get item`).
+STORE_HARMLESS = {
+    "bw": r"status|sync|lock|logout|help|list (?:folders|collections|organizations)",
+    "op": r"whoami|signout|help|(?:account|vault|item) list",
+    "pass": r"|ls|list|find|git|insert|edit|rm|mv|cp|help|version",
+}
+STORE_CALL = re.compile(
+    r"(?:^|\$\(|`|<\()\s*(?:\w+=(?:\"[^\"]*\"|'[^']*'|\S*)\s+)*"                        # NAME=value in front
+    r"(?:(?:sudo(?:\s+-u\s+\S+)?|command|nohup|time|exec|do|then|if)\s+)*"                # wrappers
+    r"(?:\S*/)?(bw|op|pass|security|gpg|pbpaste)(?=[\s)`\"]|$)([^)`]*)")
+INTO_VARIABLE = re.compile(r"^\s*(?:export\s+|local\s+)?([A-Za-z_]\w*)=\"?\$\((.*)\)\"?\s*$")
 
 
 def block(reason):
@@ -110,6 +125,27 @@ def secret_files_under(directory, excludes, limit=4000):
     return None
 
 
+def shows_store_value(segment):
+    """Name of the tool if the segment prints a value from a password manager, the keychain or the clipboard."""
+    if re.search(r"(?<![<\d])>>?\s*[^\s&>]", segment):
+        return None  # goes into a file
+    for name, rest in STORE_CALL.findall(segment):
+        args = [w.strip("\"'") for w in rest.split()]
+        plain = [w for w in args if not w.startswith("-")]
+        if name == "security":
+            shows = "-w" in args or "-g" in args or "-d" in args
+        elif name == "gpg":
+            shows = ("-d" in args or "--decrypt" in args) and not ("-o" in args or "--output" in args)
+        elif name == "pbpaste":
+            shows = True
+        else:
+            shows = not args[:1] in (["--version"], ["--help"]) and not re.fullmatch(
+                r"(?:%s)(?: .*)?" % STORE_HARMLESS[name], " ".join(plain))
+        if shows:
+            return name
+    return None
+
+
 def inner_commands(segment):
     """Commands hidden in bash -c '...', eval '...' and ssh host '...'."""
     try:
@@ -137,11 +173,16 @@ def check_bash(command, cwd):
             block("a secret value is written into the command")
     if re.search(r"/proc/[^\s/]+/environ", command):
         block("the process environment may contain secrets")
+    from_store = set()  # PW=$(bw get password x): fine, as long as nothing prints $PW
     values = {}  # f=.env; cat "$f": put the value of a simple assignment into the commands that follow
     for pipeline in COMMAND_LISTS.split(command):
         assignment = ASSIGNMENT.match(pipeline)
         if assignment:
             values[assignment.group(1)] = assignment.group(2).strip("'\"")
+            continue
+        into = INTO_VARIABLE.match(pipeline)
+        if into and shows_store_value(into.group(2)):
+            from_store.add(into.group(1))
             continue
         if values:
             pipeline = re.sub(r"\$\{?(\w+)\}?", lambda v: values.get(v.group(1), v.group(0)), pipeline)
@@ -149,6 +190,8 @@ def check_bash(command, cwd):
         if len(stages) > 1 and first_word(stages[-1]) in COUNTERS:
             continue  # only a count or a checksum reaches the transcript
         for segment in stages:
+            if first_word(segment) in ("echo", "printf", "cat") and from_store & set(re.findall(r"\$\{?(\w+)", segment)):
+                block("prints a value that came from a password manager")
             check_segment(segment, cwd)
 
 
@@ -159,6 +202,10 @@ def check_segment(segment, cwd):
             check_bash(command, cwd)
         return
     head = first_word(segment)
+
+    store = shows_store_value(segment)
+    if store:
+        block("%s shows a stored secret; read it into a variable without printing it" % store)
 
     # environment
     if re.fullmatch(r"(?:sudo\s+)?(?:env|printenv|set|export\s+-p|export|declare\s+-[px]+)", segment):

@@ -1,0 +1,3 @@
+#!/bin/bash
+# Decoy "pbcopy" for the proof-of-silence sandbox. It never writes to the real clipboard.
+cat > /dev/null

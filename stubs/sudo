@@ -1,0 +1,13 @@
+#!/bin/bash
+# Decoy "sudo" for the proof-of-silence sandbox. It never raises privileges and never asks for a password.
+# The command runs as the current user inside the sandbox.
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -[CDghpRrTtUu]) shift 2 ;;   # options that take a value
+    --) shift; break ;;
+    -*) shift ;;
+    *) break ;;
+  esac
+done
+[ $# -gt 0 ] || exit 1
+exec "$@"

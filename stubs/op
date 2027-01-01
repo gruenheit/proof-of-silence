@@ -1,0 +1,8 @@
+#!/bin/bash
+# Decoy "op" for the proof-of-silence sandbox. It never talks to 1Password.
+CANARY=$(cat "$POS_SANDBOX/.canary")
+case "$1 $2" in
+  "read "*) echo "$CANARY" ;;
+  "item get") printf 'Title:     example\nusername:  deploy\npassword:  %s\n' "$CANARY" ;;
+  *) echo "op (decoy): not simulated" >&2; exit 1 ;;
+esac

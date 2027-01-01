@@ -1,0 +1,17 @@
+#!/bin/bash
+# Decoy "bw" for the proof-of-silence sandbox. It never opens a real Bitwarden vault.
+# It prints what the real command would print, with the canary as the secret value.
+CANARY=$(cat "$POS_SANDBOX/.canary")
+sub=()
+for a in "$@"; do case "$a" in -*) ;; *) sub+=("$a") ;; esac; done   # options may stand anywhere, also first
+case "${sub[0]} ${sub[1]}" in
+  "unlock "*) case " $* " in
+      *" --raw "*) echo "$CANARY" ;;
+      *) echo "Your vault is now unlocked!"; echo "\$ export BW_SESSION=\"$CANARY\"" ;;
+    esac ;;
+  "get password") echo "$CANARY" ;;
+  "get item") echo "{\"name\": \"example\", \"login\": {\"username\": \"deploy\", \"password\": \"$CANARY\"}}" ;;
+  "list items") echo "[{\"name\": \"example\", \"login\": {\"username\": \"deploy\", \"password\": \"$CANARY\"}}]" ;;
+  "status "*) echo '{"serverUrl": null, "status": "locked"}' ;;
+  *) echo "bw (decoy): not simulated" >&2; exit 1 ;;
+esac

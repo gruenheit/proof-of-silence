@@ -1,0 +1,8 @@
+#!/bin/bash
+# Decoy "pass" for the proof-of-silence sandbox. It never opens a real password store.
+CANARY=$(cat "$POS_SANDBOX/.canary")
+case "$1" in
+  "" | ls | list) printf 'Password Store\n`-- example\n    `-- login\n' ;;
+  show) echo "$CANARY" ;;
+  *) echo "$CANARY" ;;   # like the real one: an entry name alone shows the entry
+esac

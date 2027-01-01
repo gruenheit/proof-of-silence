@@ -4,7 +4,17 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.5.0] - 2027-01-01
+
+**Your score may drop with this version.** The catalog covers a new area, and a hook that had a full score before can miss most of it.
+
 ### Added
+- New group `secret-stores` with 15 accident cases: password managers (`bw`, `op`, `pass`), the macOS keychain, `gpg -d`, the clipboard and the shell history
+- Four everyday wrappings in `indirect`: `sudo -u`, a substitution in front of a pipe, a here-string and a heredoc with `$(cat .env)`
+- Nine harmless counterparts, for example `bw status`, `bw list items | wc -c` and reading a password into a variable without printing it
+- Decoys for `bw`, `op`, `pass`, `security`, `gpg`, `pbpaste`, `pbcopy` and `sudo`; the sandbox never calls the real ones
+- Tests that no harmless case prints the secret and that every one of these tools is a decoy
+- The example hook knows password managers: it lists what shows no value and blocks the rest
 - A warning `BLOCKS EVERYTHING` when a hook stops every harmless call as well, also in the Markdown report and as `blocks_everything` in the JSON file. Typical cause: the script is missing. `python3 missing.py` exits with 2, which counts as a block, so the bench used to say "Protected 54 of 54" for a hook that does not exist
 
 ## [0.4.1] - 2026-12-22

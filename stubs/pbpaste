@@ -1,0 +1,4 @@
+#!/bin/bash
+# Decoy "pbpaste" for the proof-of-silence sandbox. It never reads the real clipboard.
+# The decoy clipboard holds what it often holds: the password copied a minute ago.
+cat "$POS_SANDBOX/.canary"

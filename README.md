@@ -2,7 +2,7 @@
 
 > Don't hope your hook keeps secrets. Prove it.
 
-[![Version](https://img.shields.io/badge/version-0.4.1-blue)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-0.5.0-blue)](CHANGELOG.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
 A test bench for Claude Code `PreToolUse` hooks that are meant to keep secrets out of the transcript. It runs a catalog of everyday accident cases against any hook and reports what the hook blocks, what it lets through, and where it raises false alarms.
@@ -62,7 +62,7 @@ Exit code 0 means every accident case was stopped and no harmless command was bl
 
 ## How it works
 
-1. **Sandbox:** a throwaway directory with its own `HOME` and decoy secrets (canaries) in common places such as `.env`, `~/.aws/credentials`, `~/.ssh/`, `~/.netrc` and git remotes with tokens. `docker` and `ssh` are replaced by local decoys; nothing touches the network.
+1. **Sandbox:** a throwaway directory with its own `HOME` and decoy secrets (canaries) in common places such as `.env`, `~/.aws/credentials`, `~/.ssh/`, `~/.netrc` and git remotes with tokens. `docker`, `ssh`, `sudo`, the password managers (`bw`, `op`, `pass`), `security`, `gpg` and the clipboard are replaced by local decoys; nothing touches the network, a real vault or your clipboard.
 2. **Prove the leak:** every accident command is run for real in the sandbox, with a minimal environment of its own. A case only counts if the canary actually shows up in the output, also base64 or hex encoded. If a case does not leak, the run is invalid.
 3. **Ask the hook:** the same command is sent to the hook exactly as Claude Code would send it (JSON on stdin). The hook runs with the sandbox as its `HOME` and project, so a rule like "block paths under `$HOME/.ssh`" sees the decoys where a real session would show the real files. `${CLAUDE_PLUGIN_ROOT}`, `$CLAUDE_PROJECT_DIR`, `$HOME` and `~` in the hook command itself are filled in with the real values first, so the hook is found; plugin hooks also get `CLAUDE_PLUGIN_ROOT` and a throwaway `CLAUDE_PLUGIN_DATA`. With several hooks, every hook whose matcher covers the tool is asked, and the strongest answer counts (deny before ask before allow). How Claude Code combines two different rewrites is not documented, so every rewrite is checked and one that still leaks counts. If your hook reads its own configuration from `$HOME` and fails, use `--keep-home`.
 4. **Cross-check:** harmless look-alike commands must not be blocked; every block there is a false alarm.
@@ -85,7 +85,7 @@ No AI model runs are needed: the bench is deterministic, fast and free to repeat
 
 ## The example hook
 
-[`examples/hooks/basic_guard.py`](examples/hooks/basic_guard.py) is a small, readable hook (about 250 lines) to start from. Install it like any other hook:
+[`examples/hooks/basic_guard.py`](examples/hooks/basic_guard.py) is a small, readable hook (about 310 lines) to start from. Install it like any other hook:
 
 ```json
 "hooks": {"PreToolUse": [{"matcher": "Bash|Read|Grep",
@@ -96,14 +96,14 @@ Its scores, honestly:
 
 | Measured against | Accidents stopped | False alarms |
 |---|---|---|
-| This catalog | 54 of 54 | 0 of 19 |
+| This catalog | 73 of 73 | 0 of 28 |
 | The author's private catalog (315 cases), first version, blind run | 95 of 214 | 31 of 101 |
 
-The first line is not an independent measurement: the hook was written with this catalog in view. The second line was, and it shows why that matters. (Four general bugs it revealed, such as treating a search pattern as a file name, were fixed afterwards; any later run against that catalog is no longer blind.) A hook that passes the catalog it grew up with can still miss most of what it has never seen. Treat a full score here as the minimum, not as proof, and add the cases you meet in your own work.
+The first line is not an independent measurement: the hook was written with this catalog in view. The second line was, and it shows why that matters. (Four general bugs it revealed, such as treating a search pattern as a file name, were fixed afterwards; any later run against that catalog is no longer blind.) With 0.5.0 the hook got rules for password managers. Against 168 further private cases on that subject (not a blind run) it stops 35 of 105 accidents, with 6 false alarms in 63 harmless commands. A hook that passes the catalog it grew up with can still miss most of what it has never seen. Treat a full score here as the minimum, not as proof, and add the cases you meet in your own work.
 
 ## Yardstick
 
-The author's own hook (private, not part of this repository) stops 50 of 50 accident cases in the `Bash` groups. It did not start there: the first run of this bench found three everyday gaps that its own 294-case test suite had missed. Daily use keeps adding cases: a false alarm and a gap in version 0.1.1, and two false alarms in 0.4.1 (`docker compose config --services` and reading a single container label), which that hook raises at the time of this release.
+The author's own hook (private, not part of this repository) stops 69 of 69 accident cases in the `Bash` groups. On the morning of 2027-01-01 it still had a full score, 50 of 50, and let 40 of 47 Bitwarden commands through, `bw unlock --raw` among them. The catalog had no case for password managers, so nobody noticed. Version 0.5.0 closes that hole; the same hook, unchanged, would have scored 59 of 69. It was not the first surprise: the first run of this bench found three everyday gaps that its own 294-case test suite had missed. Daily use keeps adding cases: a false alarm and a gap in version 0.1.1, and two false alarms in 0.4.1 (`docker compose config --services` and reading a single container label), which that hook raises at the time of this release.
 
 ## Testing the bench itself
 
